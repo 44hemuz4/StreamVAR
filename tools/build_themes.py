@@ -3,7 +3,7 @@ Original bundled whistle is reused verbatim.
 No league logos, photographs, broadcast assets or other third-party graphics.
 """
 from pathlib import Path
-import math, os, subprocess
+import argparse, math, os, subprocess
 from PIL import Image, ImageDraw, ImageFont
 ROOT=Path(__file__).resolve().parents[1]
 ASSETS=ROOT/"assets"
@@ -15,6 +15,7 @@ PALETTES={
     "premier":("#210b3c","#532583","#44efbf","#fafbff","PREMIER LEAGUE"),
     "ligue1":("#101a27","#283e50","#dcff3e","#f4f7ed","LIGUE 1"),
     "laliga":("#e64e43","#922d4c","#ffdb69","#fffbec","LALIGA"),
+    "seriea":("#071333","#123ea8","#40dfff","#f5f9ff","SERIE A"),
     "rpl":("#101f42","#224875","#81d2f3","#f1f7fc","РПЛ"),
 }
 COPY={
@@ -22,6 +23,7 @@ COPY={
     "premier":("VAR CHECK","LAST 30 SECONDS","INCIDENT REPLAY","NOT LIVE","REPLAY · 30 SEC"),
     "ligue1":("VÉRIFICATION VIDÉO","30 DERNIÈRES SECONDES","RALENTI DE L’ACTION","PAS EN DIRECT","RALENTI · 30 S"),
     "laliga":("REVISIÓN VAR","ÚLTIMOS 30 SEGUNDOS","REPETICIÓN DE LA JUGADA","NO ES DIRECTO","REPETICIÓN · 30 S"),
+    "seriea":("CONTROLLO VAR","ULTIMI 30 SECONDI","REPLAY DELL’AZIONE","NON IN DIRETTA","REPLAY · 30 SEC"),
     "rpl":("ВИДЕОПРОВЕРКА","ПОСЛЕДНИЕ 30 СЕКУНД","ПОВТОР ЭПИЗОДА","НЕ ПРЯМОЙ ЭФИР","ПОВТОР · 30 СЕК"),
 }
 def font(s,kind=BOLD): return ImageFont.truetype(str(FONT_DIR/kind),s)
@@ -118,6 +120,35 @@ def frame(key,t):
         txt(d,(x+414,y+240),detail,25,mid)
         progress(d,x+414,y+294,455,t,bg,"#e8cdb9")
         txt(d,(78,662),replay,23,white)
+    elif key=="seriea":
+        # Original Italian-inspired faceted azure graphics and tricolour detailing.
+        for j in range(9):
+            c=11*j
+            poly(d,[(0,j*90),(1280,j*90),(1280,j*90+92),(0,j*90+92)],
+                 (7+c//5,19+c//3,51+c//2))
+        poly(d,[(840+drift,0),(1280,0),(1280,720),(408+drift,720)],"#102d79")
+        poly(d,[(1130+drift,0),(1280,0),(1280,720),(700+drift,720)],mid)
+        for i in range(5):
+            x=930+i*90+drift
+            d.line((x,0,x-405,720),fill="#2652bb",width=2)
+        box(d,(72,64,273,112),"#0d2156",5)
+        txt(d,(90,88),name,27,white,BOLD,"lm")
+        for i,color in enumerate(("#20b06b","#f5f9ff","#e84150")):
+            box(d,(74+i*65,113,74+(i+1)*65,119),color)
+        x=90-shift; y=184
+        poly(d,[(x+14,y+16),(x+1115,y+16),(x+1053,y+360),(x+14,y+360)],"#040c24")
+        poly(d,[(x,y),(x+1110,y),(x+1040,y+344),(x,y+344)],"#102555")
+        poly(d,[(x,y),(x+352,y),(x+304,y+344),(x,y+344)],mid)
+        poly(d,[(x,y),(x+352,y),(x+331,y+137),(x+204,y)],"#205de2")
+        d.line((x+353,y,x+305,y+344),fill=accent,width=4)
+        screen(d,x+132,y+32,accent,1.05)
+        txt(d,(x+157,y+190),"VAR",127,white,ITALIC,"mm")
+        txt(d,(x+393,y+77),headline,61,white)
+        txt(d,(x+398,y+163),detail,30,accent)
+        progress(d,x+398,y+265,560,t,accent,"#294981")
+        for i,color in enumerate(("#20b06b","#f5f9ff","#e84150")):
+            box(d,(x+37+i*81,y+291,x+37+(i+1)*81,y+299),color)
+        txt(d,(77,660),replay,25,white)
     else:
         # Cool, faceted panels and diagonal light-blue striping.
         poly(d,[(780+drift,0),(1280,0),(1280,720),(850+drift,720),(1000,350)],mid)
@@ -143,7 +174,7 @@ def overlay(key):
     bg,mid,accent,white,name=PALETTES[key]
     im=Image.new("RGBA",(1920,1080)); d=ImageDraw.Draw(im)
     headline,detail,replay,notlive,short=COPY[key]
-    shape={"bundesliga":0,"premier":29,"ligue1":0,"laliga":14,"rpl":5}[key]
+    shape={"bundesliga":0,"premier":29,"ligue1":0,"laliga":14,"seriea":5,"rpl":5}[key]
     if key=="bundesliga":
         poly(d,[(54,55),(664,55),(647,135),(54,135)],bg)
         poly(d,[(54,55),(209,55),(190,135),(54,135)],accent)
@@ -163,6 +194,14 @@ def overlay(key):
         box(d,(54,55,200,135),white,shape)
         txt(d,(127,95),"VAR",44,bg,ITALIC,"mm")
         d.arc((209,61,267,122),250,95,fill=accent,width=5)
+    elif key=="seriea":
+        poly(d,[(54,55),(676,55),(650,135),(54,135)],bg)
+        poly(d,[(54,55),(219,55),(198,135),(54,135)],mid)
+        poly(d,[(54,55),(219,55),(210,91),(145,55)],"#205de2")
+        txt(d,(128,95),"VAR",43,white,ITALIC,"mm")
+        d.line((219,55,198,135),fill=accent,width=3)
+        for i,col in enumerate(("#20b06b","#f5f9ff","#e84150")):
+            box(d,(54+i*198,135,54+(i+1)*198,141),col)
     else:
         poly(d,[(54,55),(664,55),(644,135),(54,135)],bg)
         poly(d,[(54,55),(215,55),(191,135),(54,135)],mid)
@@ -183,7 +222,10 @@ def overlay(key):
     return im
 
 def main():
-    for key in PALETTES:
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--theme", choices=PALETTES, action="append", help="Rebuild only selected theme(s)")
+    args=parser.parse_args()
+    for key in args.theme or PALETTES:
         folder=ASSETS if key=="bundesliga" else ASSETS/"themes"/key; folder.mkdir(parents=True,exist_ok=True)
         overlay(key).save(folder/"replay_overlay.png")
         frame(key,1.7).save(folder/"intro_preview.png")
@@ -194,11 +236,10 @@ def main():
         process.stdin.close()
         if process.wait(): raise RuntimeError(f"FFmpeg failed: {key}")
         print(key,flush=True)
-    Image.open(ASSETS/"intro_preview.png").resize((256,144),Image.Resampling.LANCZOS).save(ASSETS/"menu_preview.png")
     # README comparison of actual intro artwork, not fake broadcast screenshots.
     entries=[(k,v[4],ASSETS if k=="bundesliga" else ASSETS/"themes"/k) for k,v in PALETTES.items()]
-    board=Image.new("RGB",(1440,970),"#141720"); d=ImageDraw.Draw(board)
-    txt(d,(42,32),"STREAM VAR · 5 ОФОРМЛЕНИЙ",42,"#f7f8fb")
+    board=Image.new("RGB",(1440,130+280*math.ceil(len(entries)/2)),"#141720"); d=ImageDraw.Draw(board)
+    txt(d,(42,32),f"STREAM VAR · {len(entries)} ОФОРМЛЕНИЙ",42,"#f7f8fb")
     for idx,(key,label,folder) in enumerate(entries):
         x=42+(idx%2)*698; y=112+(idx//2)*280
         txt(d,(x,y),label,25,"#f7f8fb")

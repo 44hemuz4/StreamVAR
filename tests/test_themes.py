@@ -4,7 +4,7 @@ sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]))
 from themes import THEMES,DEFAULT_THEME,get_theme,load_theme,save_theme
 class Themes(unittest.TestCase):
     def test_all_assets(self):
-        self.assertEqual(set(THEMES),{"bundesliga","premier","ligue1","laliga","rpl"})
+        self.assertEqual(set(THEMES),{"bundesliga","premier","ligue1","laliga","seriea","rpl"})
         for key,theme in THEMES.items():
             with self.subTest(key=key):
                 self.assertEqual(theme.validate(),theme)
