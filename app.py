@@ -76,7 +76,7 @@ class App:
         self.test_button=self.button(row,"2. Тест заставки",lambda:self.launch("test"))
         self.test_button.pack(side="left",expand=True,fill="x",padx=(5,0))
         volrow=tk.Frame(pad,bg=BG); volrow.pack(fill="x",pady=(12,0))
-        self.label(volrow,"Свисток").pack(side="left")
+        self.label(volrow,"Звук заставки").pack(side="left")
         tk.Scale(volrow,variable=self.volume,from_=0,to=100,orient="horizontal",bg=BG,fg=FG,
                  highlightthickness=0,troughcolor=PANEL,activebackground=RED,length=220).pack(side="left",fill="x",expand=True,padx=12)
         ttk.Checkbutton(pad,text="Приглушать глобальный микрофон и звук ПК",variable=self.mute).pack(anchor="w",pady=(0,8))
