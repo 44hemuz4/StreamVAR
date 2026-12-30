@@ -1,5 +1,5 @@
 """Windows integration tests: no modifications to the real user's startup/desktop."""
-import json,os,pathlib,subprocess,sys,tempfile,unittest,uuid
+import os,pathlib,subprocess,sys,tempfile,unittest,uuid
 from unittest.mock import patch,MagicMock
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]))
 from tools import windows_integration as w
@@ -58,28 +58,40 @@ class Integration(unittest.TestCase):
                 self.assertEqual(w.create_desktop_shortcut(root),path)
             self.assertTrue(path.is_file())
             self.assertGreater(path.stat().st_size,76)
-            # Verify properties via an independent Windows shell shortcut reader.
-            env=dict(os.environ,SV_LINK=str(path),SV_TARGET=str(w.system_script("wscript.exe")),
-                     SV_ARGS=subprocess.list2cmdline(w.start_arguments(root)),SV_ROOT=str(root),
-                     SV_ICON=str(root/"assets"/"streamvar.ico"))
-            script=r"""$ErrorActionPreference='Stop'
-[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-$link=(New-Object -ComObject WScript.Shell).CreateShortcut($env:SV_LINK)
-@{Target=$link.TargetPath; Arguments=$link.Arguments; WorkingDirectory=$link.WorkingDirectory; Icon=$link.IconLocation} | ConvertTo-Json -Compress
-"""
-            result=subprocess.run(["powershell.exe","-NoProfile","-NonInteractive","-Command",script],
-                                  env=env,capture_output=True,timeout=30)
-            self.assertEqual(result.returncode,0,result.stderr.decode(errors="replace"))
-            info=json.loads(result.stdout.decode("utf-8-sig"))
-            # Shell links may use expanded environment variables and short DOS paths.
-            target=os.path.expandvars(info["Target"])
-            self.assertTrue(os.path.isfile(target),repr(info))
-            self.assertTrue(os.path.samefile(target,env["SV_TARGET"]),repr(info))
-            self.assertEqual(info["Arguments"],env["SV_ARGS"])
-            self.assertTrue(os.path.samefile(os.path.expandvars(info["WorkingDirectory"]),str(root)),repr(info))
-            icon,index=info["Icon"].rsplit(",",1)
-            self.assertEqual(index.strip(),"0")
-            self.assertTrue(os.path.samefile(os.path.expandvars(icon),env["SV_ICON"]),repr(info))
+            # Reload the on-disk Unicode link into a fresh native COM object.
+            # WScript.Shell's legacy shortcut reader returned blank properties on
+            # Unicode link paths in CI, so verify using the Unicode shell interface.
+            C=w.C; W=w.W
+            ole=C.WinDLL("ole32",use_last_error=True)
+            init=w.win_function(ole,"CoInitializeEx",C.c_long,C.c_void_p,W.DWORD)
+            uninit=w.win_function(ole,"CoUninitialize",None)
+            create=w.win_function(ole,"CoCreateInstance",C.c_long,C.POINTER(w.GUID),C.c_void_p,W.DWORD,C.POINTER(w.GUID),C.POINTER(C.c_void_p))
+            clsid=w.guid("00021401-0000-0000-C000-000000000046")
+            iid=w.guid("000214F9-0000-0000-C000-000000000046")
+            iid_file=w.guid("0000010B-0000-0000-C000-000000000046")
+            link=C.c_void_p(); persist=C.c_void_p()
+            w.check_hresult(init(None,2),"test init")
+            try:
+                w.check_hresult(create(C.byref(clsid),None,1,C.byref(iid),C.byref(link)),"test create")
+                w.check_hresult(w.com_method(link,0,C.c_long,C.POINTER(w.GUID),C.POINTER(C.c_void_p))(link,C.byref(iid_file),C.byref(persist)),"test query")
+                w.check_hresult(w.com_method(persist,5,C.c_long,W.LPCWSTR,W.DWORD)(persist,str(path),0),"test load")
+                buf=C.create_unicode_buffer(32768)
+                w.check_hresult(w.com_method(link,3,C.c_long,W.LPWSTR,C.c_int,C.c_void_p,W.DWORD)(link,buf,len(buf),None,0),"test target")
+                self.assertTrue(os.path.samefile(os.path.expandvars(buf.value),str(w.system_script("wscript.exe"))),buf.value)
+                def read_text(index):
+                    buf.value=""
+                    w.check_hresult(w.com_method(link,index,C.c_long,W.LPWSTR,C.c_int)(link,buf,len(buf)),"test text")
+                    return buf.value
+                self.assertEqual(read_text(10),subprocess.list2cmdline(w.start_arguments(root)))
+                self.assertTrue(os.path.samefile(read_text(8),str(root)))
+                icon_index=C.c_int()
+                w.check_hresult(w.com_method(link,16,C.c_long,W.LPWSTR,C.c_int,C.POINTER(C.c_int))(link,buf,len(buf),C.byref(icon_index)),"test icon")
+                self.assertEqual(icon_index.value,0)
+                self.assertTrue(os.path.samefile(os.path.expandvars(buf.value),str(root/"assets"/"streamvar.ico")))
+            finally:
+                if persist.value: w.com_method(persist,2,W.ULONG)(persist)
+                if link.value: w.com_method(link,2,W.ULONG)(link)
+                uninit()
     @unittest.skipUnless(sys.platform=="win32","native Windows test")
     def test_native_single_instance_signal(self):
         suffix=uuid.uuid4().hex

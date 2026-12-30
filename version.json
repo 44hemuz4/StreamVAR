@@ -58,7 +58,7 @@
     "tests/test_themes.py": "73ff9bb1a6c03e7581b13d3eede708e960aeefd994b05be90377c5ef168cf1d3",
     "tests/test_updater.py": "308a3caca4333b755779b84ff195ff9aa284fa5b523ad7da3bb6c6d55afd44ed",
     "tests/test_window.py": "76afbafe670f6ca406e34b5b0668ac6c6b52109616178666176c048b73811764",
-    "tests/test_windows_integration.py": "e783487b3b1f2fa3de30686087745553f83248fe58c4a77d2a3c77e2cb55d074",
+    "tests/test_windows_integration.py": "4a8427364bb602dbea43f5fcb83926736f6e4b49063e048379d99badf53c2139",
     "themes.py": "7cb4554523461b220d24fe54f61d59d15af6ab402addaeca022ca89c3b367b71",
     "tools/build_icon.py": "77c09299f388eabe2cd77503f0a53dc51430385917227441f7d694ee339df2ba",
     "tools/build_manifest.py": "847390d3aa8c4b0f720e92820ff5657b8f4d5a3db1448c044bead8926354e804",
