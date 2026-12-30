@@ -6,9 +6,9 @@ from pathlib import Path
 import argparse, math, os, subprocess
 from PIL import Image, ImageDraw, ImageFont
 if __package__:
-    from . import dota_embroidery
+    from . import dota_embroidery, cs2_arena
 else:
-    import dota_embroidery
+    import dota_embroidery, cs2_arena
 ROOT=Path(__file__).resolve().parents[1]
 ASSETS=ROOT/"assets"
 FONT_DIR=Path(os.environ.get("STREAMVAR_FONT_DIR","/usr/share/fonts/truetype/dejavu"))
@@ -21,8 +21,8 @@ PALETTES={
     "laliga":("#e64e43","#922d4c","#ffdb69","#fffbec","LALIGA"),
     "seriea":("#071333","#123ea8","#40dfff","#f5f9ff","SERIE A"),
     "rpl":("#101f42","#224875","#81d2f3","#f1f7fc","РПЛ"),
-    "cs2":("#0d1218","#222a31","#d9ff37","#f3f6f7","CS2 · BLAST PRO SERIES"),
-    "dota":("#21170d","#57401d","#dfb75e","#f9e3a9","DOTA 2 · THE INTERNATIONAL"),
+    "cs2":("#11112f","#211254","#8bf6ec","#fdfcfb","CS2 · STREAM"),
+    "dota":("#21170d","#57401d","#dfb75e","#f9e3a9","DOTA 2 · STREAM"),
     "blocks":("#243b26","#63442e","#a8e066","#fff4d5","MINECRAFT · BLOCK WORLD"),
 }
 COPY={
@@ -78,26 +78,7 @@ def game_frame(key,t):
     shift=int((1-p)*155); drift=int(42*math.sin(t*2))
     headline,detail,replay,notlive,short=COPY[key]
     if key=="cs2":
-        # Fast arena LED geometry and original broadcast graphics.
-        for j in range(0,H,48): d.line((0,j,W,j),fill="#1b252c",width=1)
-        for i in range(-400,1600,96): d.line((i+drift,0,i-280+drift,H),fill="#1f323b",width=2)
-        poly(d,[(900+drift,0),(1280,0),(1280,720),(600+drift,720)],"#172e36")
-        poly(d,[(1160+drift,0),(1280,0),(1280,720),(875+drift,720)],"#273b41")
-        poly(d,[(0,0),(455,0),(380,75),(0,75)],accent)
-        txt(d,(73,39),name,23,bg,BOLD,"lm")
-        x=90-shift; y=196
-        poly(d,[(x+14,y+16),(x+1110,y+16),(x+1035,y+363),(x+14,y+363)],"#05080b")
-        poly(d,[(x,y),(x+1100,y),(x+1020,y+345),(x,y+345)],mid)
-        poly(d,[(x,y),(x+317,y),(x+260,y+345),(x,y+345)],accent)
-        # Rewind/play mark (no tournament logo).
-        poly(d,[(x+77,y+79),(x+171,y+28),(x+171,y+130)],bg)
-        poly(d,[(x+145,y+79),(x+239,y+28),(x+239,y+130)],bg)
-        txt(d,(x+141,y+211),"30s",100,bg,ITALIC,"mm")
-        txt(d,(x+350,y+72),headline,66,white,ITALIC)
-        txt(d,(x+354,y+167),detail,29,accent)
-        progress(d,x+354,y+263,603,t,accent,"#40545c")
-        for i in range(4): poly(d,[(90+i*39,596),(114+i*39,596),(102+i*39,613),(78+i*39,613)],accent)
-        txt(d,(78,662),replay,23,white)
+        return cs2_arena.frame(t)
     elif key=="dota":
         return dota_embroidery.frame(t)
     else:
@@ -144,12 +125,7 @@ def game_overlay(key):
     headline,detail,replay,notlive,short=COPY[key]
     im=Image.new("RGBA",(1920,1080)); d=ImageDraw.Draw(im)
     if key=="cs2":
-        poly(d,[(54,55),(750,55),(711,143),(54,143)],bg)
-        poly(d,[(54,55),(221,55),(193,143),(54,143)],accent)
-        txt(d,(125,99),"30s",41,bg,ITALIC,"mm")
-        txt(d,(242,75),name,20,accent)
-        txt(d,(242,112),headline,29,white,ITALIC,"lm")
-        box(d,(54,143,710,149),accent)
+        return cs2_arena.overlay()
     elif key=="dota":
         return dota_embroidery.overlay()
     else:
@@ -357,7 +333,7 @@ def main():
         folder=ASSETS if key=="bundesliga" else ASSETS/"themes"/key; folder.mkdir(parents=True,exist_ok=True)
         overlay(key).save(folder/"replay_overlay.png")
         preview=frame(key,1.7)
-        (preview.resize((960,540),Image.Resampling.LANCZOS).quantize(colors=256,dither=Image.Dither.NONE) if key=="dota" else preview).save(folder/"intro_preview.png",optimize=key=="dota")
+        (preview.resize((960,540),Image.Resampling.LANCZOS).quantize(colors=256,dither=Image.Dither.NONE) if key in ("dota","cs2") else preview).save(folder/"intro_preview.png",optimize=key in ("dota","cs2"))
         frame(key,1.7).resize((256,144),Image.Resampling.LANCZOS).save(folder/"menu_preview.png")
         cue=ASSETS/"sounds"/f"{key}.m4a"
         if key in ("cs2","dota","blocks"):

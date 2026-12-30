@@ -61,7 +61,7 @@ def frame(t):
     text=im.copy()
     d=ImageDraw.Draw(text)
     cx=915
-    gold_text(text,(cx,218),"The International",52,ITALIC)
+    gold_text(text,(cx,218),"Stream",52,ITALIC)
     d.line((cx-222,259,cx+222,259),fill="#8d6830",width=1)
     for i in (-1,0,1): leaf(d,cx+i*16,259,3,GOLD)
     gold_text(text,(cx,336),"BATTLE REPLAY",56,BOLD)
@@ -106,7 +106,7 @@ def overlay():
     ImageDraw.Draw(mask).ellipse((1,1,85,85),fill=255)
     im.paste(icon,(65,62),mask)
     d.ellipse((65,62,151,148),outline="#d4ab58",width=2)
-    gold_text(im,(171,85),"The International",25,ITALIC,"lm",False)
+    gold_text(im,(171,85),"Stream",25,ITALIC,"lm",False)
     gold_text(im,(171,121),"BATTLE REPLAY",30,BOLD,"lm")
     leaf(d,1661,82,5,GOLD)
     gold_text(im,(1679,82),"NOT LIVE",21,BOLD,"lm",False)
