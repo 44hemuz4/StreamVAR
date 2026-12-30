@@ -1,6 +1,7 @@
 """Small Windows GUI for Stream VAR. All OBS RPC runs off the GUI thread."""
 import queue, threading, time, sys, logging, traceback, shutil
 import updater
+from tools import windows_integration as win
 from pathlib import Path
 from tray import WindowsTray
 import tkinter as tk
@@ -12,12 +13,12 @@ ROOT=Path(__file__).resolve().parent
 BG="#15171c"; PANEL="#202329"; RED="#d9142a"; FG="#f3f4f6"; MUTED="#a2aab8"
 
 class App:
-    def __init__(self,root):
-        self.root=root; self.events=queue.Queue(); self.worker=None
+    def __init__(self,root,instance=None,start_in_tray=False):
+        self.root=root; self.instance=instance; self.events=queue.Queue(); self.worker=None
         self.stop=threading.Event(); self.controller=None; self.cooldown=0
-        self.tray_ready=False; self.hidden=False
-        self.close_pending=False; self.exiting=False; self.update_busy=False
-        root.title(APP); root.geometry("790x790"); root.minsize(750,755); root.configure(bg=BG)
+        self.tray_ready=False; self.hidden=bool(start_in_tray and sys.platform=="win32")
+        self.close_pending=False; self.exiting=False; self.update_busy=False; self.shortcut_pending=False
+        root.title(APP); root.geometry("790x820"); root.minsize(750,745); root.configure(bg=BG)
         root.protocol("WM_DELETE_WINDOW",self.hide)
         root.report_callback_exception=self.callback_exception
         try: root.iconbitmap(str(ROOT/"assets"/"streamvar.ico"))
@@ -40,12 +41,16 @@ class App:
         self.theme_key=load_theme()
         self.theme_choice=tk.StringVar(value=get_theme(self.theme_key).label)
         self.theme_description=tk.StringVar()
-        pad=tk.Frame(root,bg=BG); pad.pack(fill="both",expand=True,padx=22,pady=20)
+        pad=tk.Frame(root,bg=BG); pad.pack(fill="both",expand=True,padx=22,pady=14)
         top=tk.Frame(pad,bg=BG); top.pack(fill="x")
-        tk.Label(top,text="VAR",font=("Segoe UI",30,"bold italic"),bg=RED,fg=FG,padx=12).pack(side="left")
+        try:
+            self.brand_image=tk.PhotoImage(file=str(ROOT/"assets"/"streamvar_logo.png"))
+            tk.Label(top,image=self.brand_image,bg=BG,bd=0).pack(side="left")
+        except tk.TclError:
+            tk.Label(top,text="VAR",font=("Segoe UI",30,"bold italic"),bg=RED,fg=FG,padx=12).pack(side="left")
         tk.Label(top,text="  "+APP.upper(),font=("Segoe UI",18,"bold"),bg=BG,fg=FG).pack(side="left")
-        tk.Label(pad,text="OBS WebSocket • локальное управление",bg=BG,fg=MUTED,font=("Segoe UI",10)).pack(anchor="w",pady=(8,14))
-        theme_card=tk.Frame(pad,bg=PANEL,padx=12,pady=10); theme_card.pack(fill="x",pady=(0,12))
+        tk.Label(pad,text="OBS WebSocket • локальное управление",bg=BG,fg=MUTED,font=("Segoe UI",10)).pack(anchor="w",pady=(6,10))
+        theme_card=tk.Frame(pad,bg=PANEL,padx=12,pady=10); theme_card.pack(fill="x",pady=(0,8))
         theme_left=tk.Frame(theme_card,bg=PANEL); theme_left.pack(side="left",expand=True,fill="both",padx=(0,12))
         tk.Label(theme_left,text="ОФОРМЛЕНИЕ VAR",bg=PANEL,fg=MUTED,font=("Segoe UI",10,"bold")).pack(anchor="w",pady=(2,7))
         self.theme_menu=ttk.Combobox(theme_left,textvariable=self.theme_choice,
@@ -64,7 +69,7 @@ class App:
         conn.columnconfigure(1,weight=1)
         self.connect_button=self.button(conn,"Проверить связь",lambda:self.launch("connect"))
         self.connect_button.grid(row=1,column=2)
-        tk.Label(pad,textvariable=self.state,bg=BG,fg="#75d9a1",font=("Segoe UI",10)).pack(anchor="w",pady=(6,12))
+        tk.Label(pad,textvariable=self.state,bg=BG,fg="#75d9a1",font=("Segoe UI",10)).pack(anchor="w",pady=(4,8))
         row=tk.Frame(pad,bg=BG); row.pack(fill="x")
         self.setup_button=self.button(row,"1. Настроить сцену",lambda:self.launch("setup"))
         self.setup_button.pack(side="left",expand=True,fill="x",padx=(0,5))
@@ -74,7 +79,7 @@ class App:
         self.label(volrow,"Свисток").pack(side="left")
         tk.Scale(volrow,variable=self.volume,from_=0,to=100,orient="horizontal",bg=BG,fg=FG,
                  highlightthickness=0,troughcolor=PANEL,activebackground=RED,length=220).pack(side="left",fill="x",expand=True,padx=12)
-        ttk.Checkbutton(pad,text="Приглушать глобальный микрофон и звук ПК",variable=self.mute).pack(anchor="w",pady=(0,12))
+        ttk.Checkbutton(pad,text="Приглушать глобальный микрофон и звук ПК",variable=self.mute).pack(anchor="w",pady=(0,8))
         row2=tk.Frame(pad,bg=BG); row2.pack(fill="x")
         self.play_button=self.button(row2,"ПОВТОР 30 СЕК.  ·  F8",lambda:self.launch("play"),red=True)
         self.play_button.pack(side="left",fill="x",expand=True,padx=(0,5))
@@ -84,6 +89,14 @@ class App:
                  wraplength=670,font=("Segoe UI",11),padx=12,pady=13).pack(fill="x",pady=12)
         self.hotstatus=tk.StringVar(value="")
         tk.Label(pad,textvariable=self.hotstatus,bg=BG,fg=MUTED,font=("Segoe UI",9),wraplength=680).pack(anchor="w")
+        windows_row=tk.Frame(pad,bg=BG); windows_row.pack(fill="x",pady=(8,0))
+        self.startup_button=self.button(windows_row,"Автозапуск Windows",self.toggle_startup)
+        self.startup_button.pack(side="left",expand=True,fill="x",padx=(0,5))
+        self.shortcut_button=self.button(windows_row,"Создать ярлык на рабочем столе",self.create_shortcut)
+        self.shortcut_button.pack(side="left",expand=True,fill="x",padx=(5,0))
+        self.refresh_startup()
+        if sys.platform!="win32":
+            self.startup_button.config(state="disabled"); self.shortcut_button.config(state="disabled")
         footer=tk.Frame(pad,bg=BG); footer.pack(fill="x",pady=(5,0))
         self.tray_hint=tk.StringVar(value="Подключаю системный трей…")
         tk.Label(footer,textvariable=self.tray_hint,bg=BG,fg=MUTED,font=("Segoe UI",9),wraplength=320,justify="left").pack(side="left",anchor="w")
@@ -91,8 +104,40 @@ class App:
         self.update_button=self.button(footer,"Обновления",self.check_update)
         self.update_button.pack(side="right",padx=(8,8))
         self.tray=WindowsTray(self.events,ROOT/"assets"/"streamvar.ico")
+        if self.hidden: root.withdraw()
         self.tray.start()
         root.after(100,self.poll)
+    def refresh_startup(self):
+        if sys.platform!="win32": return
+        try:
+            enabled=win.startup_enabled()
+            self.startup_button.config(text="Автозапуск: ВКЛ" if enabled else "Автозапуск: ВЫКЛ",
+                                       bg="#244638" if enabled else PANEL)
+        except OSError:
+            self.startup_button.config(text="Автозапуск Windows")
+    def toggle_startup(self):
+        if self.update_busy or self.close_pending: return
+        try:
+            enabled=win.set_startup(not win.startup_enabled(),ROOT)
+            self.action.set("Автозапуск включён: StreamVAR будет запускаться в трее после входа в Windows." if enabled else
+                            "Автозапуск отключён.")
+        except Exception as e:
+            logging.exception("Startup toggle failed")
+            self.action.set("Не удалось изменить автозапуск: "+str(e))
+        self.refresh_startup()
+    def create_shortcut(self):
+        if self.update_busy or self.close_pending or self.shortcut_pending: return
+        self.shortcut_pending=True
+        self.shortcut_button.config(state="disabled")
+        self.action.set("Создаю ярлык StreamVAR…")
+        def work():
+            try:
+                win.create_desktop_shortcut(ROOT)
+                self.events.put(("shortcut_done",None))
+            except Exception as e:
+                logging.exception("Desktop shortcut failed")
+                self.events.put(("shortcut_done",str(e)))
+        threading.Thread(target=work,daemon=True).start()
     def select_theme(self,_event=None):
         if self.worker or self.close_pending or getattr(self,"update_busy",False):
             self.theme_choice.set(get_theme(self.theme_key).label); return
@@ -120,10 +165,16 @@ class App:
                          relief="flat",bd=0,padx=14,pady=11,cursor="hand2",disabledforeground="#737b87")
     def poll(self):
         if self.exiting: return
+        instance=getattr(self,"instance",None)
+        if instance and instance.should_show(): self.show()
         while True:
             try: kind,value=self.events.get_nowait()
             except queue.Empty: break
-            if kind=="update_checked":
+            if kind=="shortcut_done":
+                self.shortcut_pending=False
+                self.shortcut_button.config(state="normal")
+                self.action.set("Не удалось создать ярлык: "+value if value else "Ярлык StreamVAR создан на рабочем столе.")
+            elif kind=="update_checked":
                 if value is not None and messagebox.askyesno(APP,f"Доступна версия {value[2]}. Скачать и установить? Stream VAR перезапустится.",parent=self.root):
                     self.download_update(value)
                 else:
@@ -199,7 +250,7 @@ class App:
             b.config(state="normal" if enabled else "disabled")
         self.theme_menu.config(state="readonly" if enabled else "disabled")
     def check_update(self):
-        if self.worker or self.close_pending or self.update_busy: return
+        if self.worker or self.close_pending or self.update_busy or self.shortcut_pending: return
         self.update_busy=True; self.set_controls(False)
         self.action.set("Проверяю обновления на GitHub…")
         self.update_task(updater.check,"update_checked")
@@ -260,8 +311,17 @@ if __name__=="__main__":
                             format="%(asctime)s %(levelname)s %(message)s",encoding="utf-8")
     except OSError:
         logging.basicConfig(level=logging.INFO)
+    instance=None
     try:
-        root=tk.Tk(); App(root); root.mainloop()
+        instance=win.SingleInstance()
+        start_in_tray="--tray" in sys.argv
+        if not instance.primary:
+            if not start_in_tray: instance.request_show()
+            raise SystemExit(0)
+        win.set_app_id()
+        root=tk.Tk()
+        if start_in_tray and sys.platform=="win32": root.withdraw()
+        App(root,instance,start_in_tray); root.mainloop()
     except Exception as e:
         logging.exception("Startup failed")
         try:
@@ -271,4 +331,6 @@ if __name__=="__main__":
             messagebox.showerror(APP,"Не удалось запустить Stream VAR.\n"+str(e)+"\nПодробности: streamvar.log")
         except Exception: pass
         raise SystemExit(1)
+    finally:
+        if instance: instance.close()
 

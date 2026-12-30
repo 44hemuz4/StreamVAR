@@ -102,7 +102,7 @@ class WindowsTray:
             nid.cbSize=C.sizeof(NID); nid.hWnd=hwnd; nid.uID=1
             nid.uFlags=0x1|0x2|0x4
             nid.uCallbackMessage=TRAY_MSG; nid.hIcon=icon
-            nid.szTip="Stream VAR 2.2"
+            nid.szTip="StreamVAR • OBS Replay"
             added=bool(Notify(0,C.byref(nid)))
             if added:
                 # Explicit legacy callback format: lParam contains the mouse message.

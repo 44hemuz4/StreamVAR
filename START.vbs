@@ -25,6 +25,9 @@ If code <> 0 Then
     WScript.Quit 1
 End If
 command = launcher & " " & q & fso.BuildPath(folder, "app.py") & q
+If WScript.Arguments.Count > 0 Then
+    If WScript.Arguments(0) = "--tray" Then command = command & " --tray"
+End If
 code = RunHidden(command)
 If code <> 0 Then
     MsgBox "Stream VAR could not start or closed with an error. Check streamvar.log in the application folder.", 16, "Stream VAR"
