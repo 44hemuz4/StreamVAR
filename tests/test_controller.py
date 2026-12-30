@@ -8,7 +8,7 @@ class Fake:
     def __init__(self):
         self.current="Game"; self.scenes={"Game":{},"BRB":{}}
         self.inputs={}; self.input_settings={}; self.mutes={"Mic":False,"Desktop":True}
-        self.media={}; self.last=""; self.i=0; self.return_count=0; self.fail_save=False
+        self.media={}; self.enabled={}; self.last=""; self.i=0; self.return_count=0; self.fail_save=False
         self.change_scene=False; self.fail_media=False; self.requests=[]; self.seek=None
     def handler(self,ws):
         auth={"salt":"salt", "challenge":"challenge"}
@@ -40,6 +40,7 @@ class Fake:
         elif r=="GetVideoSettings": return {"baseWidth":1920,"baseHeight":1080}
         elif r=="CreateInput":
             n=a["inputName"]; self.inputs[n]=a["inputKind"]; self.input_settings[n]=dict(a["inputSettings"]); self.i+=1; self.scenes[a["sceneName"]][n]=self.i
+            self.enabled[n]=a["sceneItemEnabled"]
             return {"sceneItemId":self.i}
         elif r=="SetSceneItemTransform":
             assert a["sceneItemTransform"]["alignment"]==5
@@ -50,7 +51,9 @@ class Fake:
         elif r=="SetInputVolume": pass
         elif r=="SetSceneItemEnabled":
             for n,i in self.scenes[a["sceneName"]].items():
-                if i==a["sceneItemId"] and a["sceneItemEnabled"]: self.media[n]=0
+                if i==a["sceneItemId"]:
+                    self.enabled[n]=a["sceneItemEnabled"]
+                    if a["sceneItemEnabled"]: self.media[n]=0
         elif r=="GetReplayBufferStatus": return {"outputActive":True}
         elif r=="GetLastReplayBufferReplay": return {"savedReplayPath":self.last}
         elif r=="SaveReplayBuffer":
@@ -85,6 +88,7 @@ class Tests(unittest.TestCase):
     def ctrl(self): return c.Controller(self.port,"test",self.logs.append,self.stop)
     def assert_restored(self):
         self.assertEqual(self.f.current,"Game"); self.assertEqual(self.f.mutes,{"Mic":False,"Desktop":True})
+        self.assertFalse(any(self.f.enabled.values()))
     def test_test(self):
         self.ctrl().run(test=True); self.assert_restored()
         self.assertFalse(any(r=="SaveReplayBuffer" for r,a in self.f.requests))
@@ -130,6 +134,26 @@ class Tests(unittest.TestCase):
         start=len(self.f.requests); self.ctrl().run(test=True)
         changed=[a["inputName"] for r,a in self.f.requests[start:] if r=="SetInputSettings"]
         self.assertNotIn(c.INTRO,changed); self.assertNotIn(c.OVERLAY,changed)
+    def test_old_overlay_is_migrated_and_unloaded(self):
+        self.f.input_settings[c.OVERLAY]["unload"]=False
+        self.f.enabled[c.OVERLAY]=True
+        self.ctrl().run(test=True)
+        self.assertIs(self.f.input_settings[c.OVERLAY]["unload"],True)
+        self.assert_restored()
+    def test_hardware_decode_is_opt_in_and_only_on_replay(self):
+        c.Controller(self.port,"test",self.logs.append,self.stop,hw_decode=True).run()
+        self.assertIs(self.f.input_settings[c.VIDEO]["hw_decode"],True)
+        self.assertIs(self.f.input_settings[c.INTRO]["hw_decode"],False)
+        self.assertIs(self.f.input_settings[c.VIDEO]["close_when_inactive"],True)
+        self.ctrl().run()
+        self.assertIs(self.f.input_settings[c.VIDEO]["hw_decode"],False)
+        self.assert_restored()
+    def test_intro_only_never_enables_overlay(self):
+        start=len(self.f.requests); self.ctrl().run(test=True)
+        overlay_id=self.f.scenes[c.SCENE][c.OVERLAY]
+        self.assertFalse(any(r=="SetSceneItemEnabled" and a["sceneItemId"]==overlay_id and a["sceneItemEnabled"]
+                             for r,a in self.f.requests[start:]))
+        self.assert_restored()
     def test_invalid_theme_fails_before_obs(self):
         start=len(self.f.requests)
         with self.assertRaises(ValueError): c.Controller(self.port,"test",self.logs.append,self.stop,theme="../bad").run(test=True)

@@ -39,22 +39,35 @@ THEMES={t.key:t for t in (
 def get_theme(key):
     if key not in THEMES: raise ValueError(f"Неизвестная тема: {key}")
     return THEMES[key]
-def load_theme(path=PREFERENCES):
+def read_preferences(path=PREFERENCES):
+    """Only allow known, non-sensitive preference keys."""
     try:
         data=json.loads(Path(path).read_text(encoding="utf-8"))
-        key=data.get("theme") if isinstance(data,dict) else None
-        return key if isinstance(key,str) and key in THEMES else DEFAULT_THEME
-    except (OSError,ValueError,TypeError): return DEFAULT_THEME
-def save_theme(key,path=PREFERENCES):
-    get_theme(key)
+        if not isinstance(data,dict): return {}
+        result={}
+        key=data.get("theme")
+        if isinstance(key,str) and key in THEMES: result["theme"]=key
+        if isinstance(data.get("hw_decode"),bool): result["hw_decode"]=data["hw_decode"]
+        return result
+    except (OSError,ValueError,TypeError): return {}
+def load_theme(path=PREFERENCES):
+    return read_preferences(path).get("theme",DEFAULT_THEME)
+def load_hw_decode(path=PREFERENCES):
+    return read_preferences(path).get("hw_decode",False)
+def save_preference(name,value,path):
     path=Path(path); tmp=path.with_name(path.name+".tmp")
     try:
-        # Store only a theme identifier; never persist OBS credentials.
-        tmp.write_text(json.dumps({"theme":key},ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
+        data=read_preferences(path); data[name]=value
+        tmp.write_text(json.dumps(data,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
         os.replace(tmp,path)
         return True
     except OSError:
-        logging.exception("Could not save theme choice")
+        logging.exception("Could not save preference")
         try: tmp.unlink(missing_ok=True)
         except OSError: pass
         return False
+def save_theme(key,path=PREFERENCES):
+    get_theme(key)
+    return save_preference("theme",key,path)
+def save_hw_decode(enabled,path=PREFERENCES):
+    return save_preference("hw_decode",bool(enabled),path)

@@ -7,9 +7,10 @@ from tray import WindowsTray
 import tkinter as tk
 from tkinter import ttk, messagebox
 from controller import Obs, Controller, Cancelled, setup
-from themes import THEMES, get_theme, load_theme, save_theme
+from themes import THEMES, get_theme, load_theme, save_theme, load_hw_decode, save_hw_decode
 APP="Stream VAR "+updater.local_version()
 ROOT=Path(__file__).resolve().parent
+ACTIVE_POLL_MS=100; IDLE_TRAY_POLL_MS=250
 BG="#15171c"; PANEL="#202329"; RED="#d9142a"; FG="#f3f4f6"; MUTED="#a2aab8"
 
 class App:
@@ -36,6 +37,7 @@ class App:
         style.configure("Horizontal.TScale",background=BG,troughcolor=PANEL)
         self.port=tk.StringVar(value="4455"); self.password=tk.StringVar()
         self.volume=tk.IntVar(value=65); self.mute=tk.BooleanVar(value=True)
+        self.hw_decode=tk.BooleanVar(value=load_hw_decode())
         self.state=tk.StringVar(value="Не подключён")
         self.action=tk.StringVar(value="Выбери оформление, подключись к OBS и запусти VAR.")
         self.theme_key=load_theme()
@@ -61,7 +63,9 @@ class App:
                  wraplength=325,justify="left").pack(anchor="w",fill="x",pady=(12,0))
         self.preview=tk.Label(theme_card,bg="#111217",bd=0,highlightthickness=0)
         self.preview.pack(side="right",anchor="center")
-        self.update_preview()
+        self.preview_image=None
+        if not self.hidden: self.update_preview()
+        else: self.theme_description.set(get_theme(self.theme_key).description)
         conn=tk.Frame(pad,bg=BG); conn.pack(fill="x")
         self.label(conn,"Порт").grid(row=0,column=0,sticky="w"); self.label(conn,"Пароль WebSocket").grid(row=0,column=1,sticky="w",padx=12)
         ttk.Entry(conn,textvariable=self.port,width=9).grid(row=1,column=0,sticky="ew",pady=4)
@@ -79,7 +83,10 @@ class App:
         self.label(volrow,"Звук заставки").pack(side="left")
         tk.Scale(volrow,variable=self.volume,from_=0,to=100,orient="horizontal",bg=BG,fg=FG,
                  highlightthickness=0,troughcolor=PANEL,activebackground=RED,length=220).pack(side="left",fill="x",expand=True,padx=12)
-        ttk.Checkbutton(pad,text="Приглушать глобальный микрофон и звук ПК",variable=self.mute).pack(anchor="w",pady=(0,8))
+        options=tk.Frame(pad,bg=BG); options.pack(fill="x",pady=(0,8))
+        ttk.Checkbutton(options,text="Приглушать глобальный микрофон и звук ПК",variable=self.mute).pack(side="left")
+        ttk.Checkbutton(options,text="Декодирование на GPU",variable=self.hw_decode,
+                        command=self.toggle_hw_decode).pack(side="right")
         row2=tk.Frame(pad,bg=BG); row2.pack(fill="x")
         self.play_button=self.button(row2,"ПОВТОР 30 СЕК.  ·  F8",lambda:self.launch("play"),red=True)
         self.play_button.pack(side="left",fill="x",expand=True,padx=(0,5))
@@ -106,7 +113,13 @@ class App:
         self.tray=WindowsTray(self.events,ROOT/"assets"/"streamvar.ico")
         if self.hidden: root.withdraw()
         self.tray.start()
-        root.after(100,self.poll)
+        root.after(ACTIVE_POLL_MS,self.poll)
+    def toggle_hw_decode(self):
+        enabled=self.hw_decode.get()
+        saved=save_hw_decode(enabled)
+        self.action.set(("GPU-декодирование: включено для следующего повтора. При проблемах отключи." if enabled else
+                         "GPU-декодирование отключено: используется процессор.")+
+                        ("" if saved else " Не удалось сохранить настройку."))
     def refresh_startup(self):
         if sys.platform!="win32": return
         try:
@@ -211,7 +224,10 @@ class App:
                 self.theme_menu.config(state="readonly")
                 if hasattr(self,"update_button"): self.update_button.config(state="normal")
                 if self.close_pending: self.destroy(); return
-        self.root.after(100,self.poll)
+        self.root.after(self.poll_interval(),self.poll)
+    def poll_interval(self):
+        busy=self.worker or self.close_pending or getattr(self,"update_busy",False) or getattr(self,"shortcut_pending",False)
+        return IDLE_TRAY_POLL_MS if self.hidden and not busy else ACTIVE_POLL_MS
     def launch(self,mode):
         if self.worker or self.close_pending or getattr(self,"update_busy",False): return
         if mode=="play" and time.monotonic()<self.cooldown:
@@ -220,7 +236,7 @@ class App:
         try:
             port=int(self.port.get()); assert 1<=port<=65535
         except (ValueError,AssertionError): self.action.set("Укажи правильный порт OBS (обычно 4455)."); return
-        password=self.password.get(); volume=self.volume.get(); mute=self.mute.get(); theme=self.theme_key
+        password=self.password.get(); volume=self.volume.get(); mute=self.mute.get(); theme=self.theme_key; hw_decode=self.hw_decode.get()
         self.stop.clear()
         for b in (self.connect_button,self.setup_button,self.test_button,self.play_button): b.config(state="disabled")
         self.theme_menu.config(state="disabled")
@@ -237,7 +253,7 @@ class App:
                         if mode=="setup": setup(o,volume,theme); status("Сцена создана. Вернись на игровую сцену и проверь заставку.")
                         else: status("Соединение установлено.")
                 else:
-                    ctrl=Controller(port,password,status,self.stop,volume,mute,theme)
+                    ctrl=Controller(port,password,status,self.stop,volume,mute,theme,hw_decode=hw_decode)
                     ctrl.run(test=mode=="test")
             except Cancelled as e: status(str(e))
             except Exception as e:
@@ -277,10 +293,16 @@ class App:
         if self.tray_ready:
             self.hidden=True
             self.root.withdraw()
+            # Release the decoded menu thumbnail while it cannot be seen.
+            if getattr(self,"preview_image",None) is not None:
+                self.preview.config(image="")
+                self.preview_image=None
         else:
             self.root.iconify()
     def show(self):
         self.hidden=False
+        if hasattr(self,"preview") and getattr(self,"preview_image",None) is None:
+            self.update_preview()
         self.root.deiconify()
         self.root.lift()
         try: self.root.focus_force()

@@ -1,7 +1,7 @@
 """Headless tests of app lifecycle. Native Windows tray needs a Windows desktop."""
 import pathlib,sys,queue,threading,unittest
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]))
-from app import App
+from app import App,ACTIVE_POLL_MS,IDLE_TRAY_POLL_MS
 class Dummy:
     def __init__(self): self.calls=[]
     def __getattr__(self,n):
@@ -38,6 +38,21 @@ class Lifecycle(unittest.TestCase):
         a.events.put(("done",True)); a.poll(); self.assertTrue(a.exiting)
         self.assertEqual(a.tray.calls[0][0],"stop")
         self.assertEqual(a.root.calls[-1][0],"destroy")
+    def test_hidden_idle_poll_is_slower(self):
+        a=self.make(); a.hide(); a.poll()
+        self.assertEqual(a.root.calls[-1][1][0],IDLE_TRAY_POLL_MS)
+        a.worker=object(); a.poll()
+        self.assertEqual(a.root.calls[-1][1][0],ACTIVE_POLL_MS)
+        a.worker=None; a.show(); a.poll()
+        self.assertEqual(a.root.calls[-1][1][0],ACTIVE_POLL_MS)
+    def test_hidden_preview_is_released_and_reloaded(self):
+        a=self.make(); a.preview=Dummy(); a.preview_image=object()
+        a.hide()
+        self.assertIsNone(a.preview_image)
+        self.assertEqual(a.preview.calls[-1][2],{"image":""})
+        loaded=[]; a.update_preview=lambda:loaded.append(True)
+        a.show()
+        self.assertEqual(loaded,[True])
     def test_quit_when_idle(self):
         a=self.make(); a.events.put(("trayexit",None)); a.poll()
         self.assertTrue(a.exiting); self.assertEqual(a.root.calls[-1][0],"destroy")

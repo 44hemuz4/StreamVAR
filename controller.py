@@ -2,7 +2,6 @@
 from pathlib import Path
 import base64, hashlib, json, sys, time, threading, uuid
 sys.path.insert(0,str(Path(__file__).resolve().parent/"vendor"))
-from websockets.sync.client import connect
 from themes import get_theme, DEFAULT_THEME
 
 ROOT=Path(__file__).resolve().parent
@@ -18,6 +17,8 @@ class Obs:
     def __init__(self, port, password):
         self.socket=None
         try:
+            # Load the WebSocket client only when OBS is actually contacted.
+            from websockets.sync.client import connect
             self.socket=connect(f"ws://127.0.0.1:{port}",open_timeout=4,close_timeout=1,
                                 ping_interval=None,proxy=None,compression=None,
                                 subprotocols=["obswebsocket.json"],max_size=8*1024*1024)
@@ -61,11 +62,11 @@ def items(o):
     return {i["sourceName"]:i["sceneItemId"] for i in o.call("GetSceneItemList",sceneName=SCENE)["sceneItems"]}
 def enable(o,i,b): o.call("SetSceneItemEnabled",sceneName=SCENE,sceneItemId=i,sceneItemEnabled=b)
 def media(o,name,action): o.call("TriggerMediaInputAction",inputName=name,mediaAction="OBS_WEBSOCKET_MEDIA_INPUT_ACTION_"+action)
-def settings(kind,path):
-    if kind=="image_source": return {"file":str(path),"unload":False}
+def settings(kind,path,hw_decode=False):
+    if kind=="image_source": return {"file":str(path),"unload":True}
     return {"is_local_file":True,"local_file":str(path) if path else "",
             "looping":False,"restart_on_activate":True,"close_when_inactive":True,
-            "clear_on_media_end":False,"hw_decode":False,"speed_percent":100}
+            "clear_on_media_end":False,"hw_decode":bool(hw_decode),"speed_percent":100}
 
 def setup(o,volume,theme=DEFAULT_THEME):
     style=get_theme(theme).validate()
@@ -96,7 +97,6 @@ def setup(o,volume,theme=DEFAULT_THEME):
             "cropTop":0,"cropBottom":0,"cropLeft":0,"cropRight":0})
         o.call("SetSceneItemIndex",sceneName=SCENE,sceneItemId=ids[name],sceneItemIndex=idx)
     o.call("SetInputVolume",inputName=INTRO,inputVolumeMul=volume/100)
-    enable(o,ids[OVERLAY],True)
     return ids
 
 def apply_theme(o,style):
@@ -106,14 +106,17 @@ def apply_theme(o,style):
         existing=o.call("GetInputSettings",inputName=name)
         if existing.get("inputKind")!=kind:
             raise ObsError("Неверный тип источника "+name+". Сначала нажмите «Настроить сцену».")
-        if existing.get("inputSettings",{}).get(field)!=str(path):
-            o.call("SetInputSettings",inputName=name,inputSettings=settings(kind,path),overlay=True)
+        actual=existing.get("inputSettings",{})
+        desired=settings(kind,path)
+        # Also migrate existing scenes using the old always-loaded overlay.
+        if actual.get(field)!=str(path) or (kind=="image_source" and actual.get("unload") is not True):
+            o.call("SetInputSettings",inputName=name,inputSettings=desired,overlay=True)
 
 class Controller:
-    def __init__(self,port,password,status,stop_event,volume=65,mute=True,theme=DEFAULT_THEME):
+    def __init__(self,port,password,status,stop_event,volume=65,mute=True,theme=DEFAULT_THEME,hw_decode=False):
         self.port=port; self.password=password; self.status=status
         self.stop_event=stop_event; self.volume=volume; self.mute=mute
-        self.theme=theme
+        self.theme=theme; self.hw_decode=hw_decode
         self.previous=None; self.muted=[]; self.ids={}; self.collection=None; self.air=False
     def check(self):
         if self.stop_event.is_set(): raise Cancelled("VAR отменён.")
@@ -168,7 +171,8 @@ class Controller:
                 media(o,name,"RESTART"); retried=True
             if not seen and time.monotonic()-begin>6: raise ObsError("Видео не запустилось.")
             if seen and time.monotonic()-start>=max_seconds: return
-            self.wait(.16)
+            # Keep the short intro snappy; longer playback needs fewer status RPCs.
+            self.wait(.25 if trim else .16)
         raise ObsError("Истекло время воспроизведения.")
     def restore(self,o):
         # Never switch collections or override a scene chosen manually.
@@ -187,7 +191,7 @@ class Controller:
                 o.call("SetInputMute",inputName=n,inputMuted=False)
                 self.muted.remove(n)
             except Exception as e: errors.append(f"Возврат звука {n}: {e}")
-        for n in (INTRO,VIDEO):
+        for n in (INTRO,VIDEO,OVERLAY):
             try:
                 if n in self.ids:
                     enable(o,self.ids[n],False)
@@ -215,9 +219,12 @@ class Controller:
             try:
                 enable(o,self.ids[VIDEO],False)
                 enable(o,self.ids[INTRO],False)
+                enable(o,self.ids[OVERLAY],False)
                 apply_theme(o,style)
-                enable(o,self.ids[OVERLAY],True)
-                if p: o.call("SetInputSettings",inputName=VIDEO,inputSettings=settings("ffmpeg_source",p),overlay=True)
+                if p:
+                    o.call("SetInputSettings",inputName=VIDEO,inputSettings=settings("ffmpeg_source",p,self.hw_decode),overlay=True)
+                    # Preload the overlay during the intro, never in the idle scene.
+                    enable(o,self.ids[OVERLAY],True)
                 o.call("SetInputVolume",inputName=INTRO,inputVolumeMul=self.volume/100)
                 self.check()
                 self.mute_live(o)

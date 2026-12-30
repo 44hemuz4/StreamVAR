@@ -1,7 +1,7 @@
 """Catalog, assets and local preference tests (no OBS needed)."""
 import sys,pathlib,tempfile,unittest,json
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]))
-from themes import THEMES,DEFAULT_THEME,get_theme,load_theme,save_theme
+from themes import THEMES,DEFAULT_THEME,get_theme,load_theme,save_theme,load_hw_decode,save_hw_decode
 class Themes(unittest.TestCase):
     def test_all_assets(self):
         self.assertEqual(set(THEMES),{"bundesliga","premier","ligue1","laliga","seriea","rpl","cs2","dota","blocks"})
@@ -24,6 +24,18 @@ class Themes(unittest.TestCase):
                 self.assertTrue(save_theme(key,p))
                 self.assertEqual(load_theme(p),key)
                 self.assertEqual(json.loads(p.read_text()),{"theme":key})
+    def test_gpu_preference_keeps_theme_and_no_credentials(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=pathlib.Path(d)/"settings.json"
+            p.write_text('{"theme":"dota","password":"do-not-keep"}')
+            self.assertFalse(load_hw_decode(p))
+            self.assertTrue(save_hw_decode(True,p))
+            self.assertTrue(load_hw_decode(p))
+            self.assertEqual(load_theme(p),"dota")
+            self.assertTrue(save_theme("cs2",p))
+            self.assertEqual(json.loads(p.read_text()),{"theme":"cs2","hw_decode":True})
+            self.assertTrue(save_hw_decode(False,p))
+            self.assertFalse(load_hw_decode(p))
     def test_corrupted_preference(self):
         with tempfile.TemporaryDirectory() as d:
             p=pathlib.Path(d)/"settings.json"
