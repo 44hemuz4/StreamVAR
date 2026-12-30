@@ -1,9 +1,9 @@
 {
   "version": "2.3",
   "files": {
-    ".gitignore": "c225a1bafde47f6e9b541d80465f995f029dc617adc7eff070f725dc9e97fe7e",
+    ".gitignore": "76beec56d3c97ff09b0e1c717ac6519d25c546b3a8265292c3c34cca5d1c5f10",
     "CHANGELOG.md": "29eb9d795cca38aee6fc776360708c43356b42aad94cf28c3a8c3aee432e70a6",
-    "README.md": "6fd358bef4f1e5802668f2f871401ca5c6060d69325dd0f04ab0ac64e3cfd944",
+    "README.md": "b090689e80685cf3818543d96040ee738351dc96ad485fbbb4ff5c4fe6dda1cf",
     "START.bat": "1900d52bc1562bff6aa7bfbd05439898d9351a01f9df0e633181d5cb59edbdb1",
     "START.vbs": "efe196ad0dde2ae4af066c2698aba961e4bacd0531d30330f25f4ab057e79d18",
     "app.py": "042349f7c82aeb468013c2288b7e0c8933df96d08ef6729e4e71bbe474ee0ba2",
@@ -38,6 +38,7 @@
     "themes.py": "cf2bfa0e179543b31eac4f9b92370f4326b8f8866a29554fdb39106b5ee0e986",
     "tools/build_manifest.py": "847390d3aa8c4b0f720e92820ff5657b8f4d5a3db1448c044bead8926354e804",
     "tools/build_themes.py": "9430eab01436fcae3536b99ee78c5cbe818d6eea90196a6cd6f9b8da42727232",
+    "tools/package_release.py": "a23cb0b6c015a0be9502245d1caea8876bd37bec865f6dc2ffe950188fbc8976",
     "tray.py": "14ee9520b1d56ec7e29137cd8d8fa0dbca283fcc681474f1d40823c30443c3de",
     "updater.py": "e58bbe5cff02dd0f59adf5008f4d72f74ae719a8ca243b7f16ea52a708f01f4a",
     "vendor/LICENSE-websockets.txt": "3d6a0c050d8bec52fabad502e45fb25bd02bcadbd70dea34d447b6a0ff4e6da8",

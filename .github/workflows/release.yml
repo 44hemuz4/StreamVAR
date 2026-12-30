@@ -1,0 +1,81 @@
+name: Test and release StreamVAR
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: streamvar-release
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Python tests (Windows and Linux)
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+      - name: Validate release manifest
+        run: python tools/package_release.py --check
+
+  release:
+    name: Publish ZIP and changelog
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build verified ZIP
+        run: python tools/package_release.py --output dist
+      - name: Publish new version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(python -c 'import json; print(json.load(open("version.json"))["version"])')"
+          tag="v$version"
+          # Do not publish an older queued commit as the current release.
+          head="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            echo "A newer main commit exists; skipping stale build."
+            exit 0
+          fi
+          if draft="$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null)"; then
+            if [[ "$draft" == "true" ]]; then
+              echo "::error::Existing draft $tag needs review; refusing to overwrite it."
+              exit 1
+            fi
+            echo "Release $tag already exists. Increment version.json for the next release."
+            exit 0
+          fi
+          # Refuse to attach a ZIP to a pre-existing tag pointing elsewhere.
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then
+            echo "::error::Tag $tag already exists without a published release. Review it manually."
+            exit 1
+          fi
+          gh release create "$tag" \
+            "dist/StreamVAR_v$version.zip" "dist/StreamVAR_v$version.zip.sha256" \
+            --target "$GITHUB_SHA" --title "StreamVAR $tag" \
+            --notes-file dist/release-notes.md
