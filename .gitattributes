@@ -1,0 +1,2 @@
+# Preserve exact blob bytes for SHA-256 update and release verification.
+* -text
