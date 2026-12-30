@@ -5,6 +5,10 @@ No official logos, photographs, broadcast assets or third-party graphics.
 from pathlib import Path
 import argparse, math, os, subprocess
 from PIL import Image, ImageDraw, ImageFont
+if __package__:
+    from . import dota_embroidery
+else:
+    import dota_embroidery
 ROOT=Path(__file__).resolve().parents[1]
 ASSETS=ROOT/"assets"
 FONT_DIR=Path(os.environ.get("STREAMVAR_FONT_DIR","/usr/share/fonts/truetype/dejavu"))
@@ -18,7 +22,7 @@ PALETTES={
     "seriea":("#071333","#123ea8","#40dfff","#f5f9ff","SERIE A"),
     "rpl":("#101f42","#224875","#81d2f3","#f1f7fc","РПЛ"),
     "cs2":("#0d1218","#222a31","#d9ff37","#f3f6f7","CS2 · BLAST PRO SERIES"),
-    "dota":("#1c101e","#482237","#f6cf84","#fff1d2","DOTA 2 · THE INTERNATIONAL"),
+    "dota":("#21170d","#57401d","#dfb75e","#f9e3a9","DOTA 2 · THE INTERNATIONAL"),
     "blocks":("#243b26","#63442e","#a8e066","#fff4d5","MINECRAFT · BLOCK WORLD"),
 }
 COPY={
@@ -95,29 +99,7 @@ def game_frame(key,t):
         for i in range(4): poly(d,[(90+i*39,596),(114+i*39,596),(102+i*39,613),(78+i*39,613)],accent)
         txt(d,(78,662),replay,23,white)
     elif key=="dota":
-        # Layered crystal facets, metallic gold framing and arena glow.
-        for i in range(10):
-            x=70+i*145+drift
-            poly(d,[(x,-130),(x+120,95),(x,320),(x-120,95)],("#352037","#2a162b")[i%2])
-        for r in (235,285,335,385):
-            d.ellipse((640-r,360-r,640+r,360+r),outline="#60404e",width=2)
-        poly(d,[(0,720),(0,315),(240,575),(370,720)],"#361c32")
-        poly(d,[(1280,0),(1280,720),(1060,620),(940,250)],"#41213a")
-        txt(d,(76,70),name,26,accent)
-        y=177; x=92+shift
-        poly(d,[(x+16,y+12),(x+1098,y+12),(x+1018,y+371),(x+16,y+371)],"#120919")
-        poly(d,[(x,y),(x+1080,y),(x+1010,y+352),(x,y+352)],mid)
-        d.line((x,y,x+1080,y,x+1010,y+352,x,y+352,x,y),fill=accent,width=3)
-        cx=x+185; cy=y+176
-        poly(d,[(cx,cy-139),(cx+137,cy),(cx,cy+139),(cx-137,cy)],"#a9784b")
-        poly(d,[(cx,cy-119),(cx+116,cy),(cx,cy+119),(cx-116,cy)],"#5b3048")
-        poly(d,[(cx,cy-119),(cx+116,cy),(cx,cy+17)],"#c18e55")
-        poly(d,[(cx,cy-119),(cx-116,cy),(cx,cy+17)],"#f6cf84")
-        poly(d,[(cx-33,cy-48),(cx+51,cy),(cx-33,cy+48)],white)
-        txt(d,(x+362,y+69),headline,64,white)
-        txt(d,(x+367,y+158),detail,28,accent)
-        progress(d,x+367,y+263,570,t,accent,"#755160")
-        txt(d,(78,662),replay,23,accent)
+        return dota_embroidery.frame(t)
     else:
         # Original voxel landscape; no textures or game assets are sampled.
         for j in range(18):
@@ -169,12 +151,7 @@ def game_overlay(key):
         txt(d,(242,112),headline,29,white,ITALIC,"lm")
         box(d,(54,143,710,149),accent)
     elif key=="dota":
-        poly(d,[(54,65),(90,49),(712,49),(746,65),(746,131),(712,147),(90,147),(54,131)],bg)
-        d.line((54,65,90,49,712,49,746,65,746,131,712,147,90,147,54,131,54,65),fill=accent,width=3)
-        poly(d,[(115,59),(153,98),(115,137),(77,98)],accent)
-        poly(d,[(106,79),(129,98),(106,117)],mid)
-        txt(d,(182,73),name,19,accent)
-        txt(d,(182,111),headline,30,white,BOLD,"lm")
+        return dota_embroidery.overlay()
     else:
         box(d,(54,55,707,145),"#6b4c35")
         box(d,(54,55,707,65),accent)
@@ -379,7 +356,8 @@ def main():
     for key in args.theme or PALETTES:
         folder=ASSETS if key=="bundesliga" else ASSETS/"themes"/key; folder.mkdir(parents=True,exist_ok=True)
         overlay(key).save(folder/"replay_overlay.png")
-        frame(key,1.7).save(folder/"intro_preview.png")
+        preview=frame(key,1.7)
+        (preview.resize((960,540),Image.Resampling.LANCZOS).quantize(colors=256,dither=Image.Dither.NONE) if key=="dota" else preview).save(folder/"intro_preview.png",optimize=key=="dota")
         frame(key,1.7).resize((256,144),Image.Resampling.LANCZOS).save(folder/"menu_preview.png")
         cue=ASSETS/"sounds"/f"{key}.m4a"
         if key in ("cs2","dota","blocks"):
