@@ -71,8 +71,8 @@ def guid(value):
 def check_hresult(result,operation):
     code=result & 0xFFFFFFFF
     if code & 0x80000000:
-        try: detail=C.FormatError(code).strip()
-        except (AttributeError,OSError,ValueError): detail=""
+        try: detail=C.FormatError(C.c_int32(code).value).strip()
+        except (AttributeError,OSError,ValueError,OverflowError): detail=""
         raise OSError(f"{operation}: HRESULT 0x{code:08X}"+(f" — {detail}" if detail else ""))
 
 

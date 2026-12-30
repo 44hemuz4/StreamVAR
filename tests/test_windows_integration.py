@@ -1,5 +1,5 @@
 """Windows integration tests: no modifications to the real user's startup/desktop."""
-import os,pathlib,subprocess,sys,tempfile,unittest,uuid
+import json,os,pathlib,subprocess,sys,tempfile,unittest,uuid
 from unittest.mock import patch,MagicMock
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]))
 from tools import windows_integration as w
@@ -23,7 +23,7 @@ class Integration(unittest.TestCase):
     def test_shortcut_targets_launcher_and_icon(self):
         with tempfile.TemporaryDirectory() as d:
             base=pathlib.Path(d)
-            root=base/"Папка с пробелами"; root.mkdir()
+            root=base/"Папка с пробелами"; root.mkdir(); root=root.resolve()
             (root/"assets").mkdir(); (root/"assets"/"streamvar.ico").touch(); (root/"START.vbs").touch()
             target=base/"wscript.exe"; target.touch()
             desktop=base/"Desktop"; desktop.mkdir()
@@ -47,7 +47,7 @@ class Integration(unittest.TestCase):
         # Never create files on the actual desktop in CI.
         with tempfile.TemporaryDirectory() as d:
             base=pathlib.Path(d)
-            root=base/"Папка стримера"; root.mkdir()
+            root=base/"Папка стримера"; root.mkdir(); root=root.resolve()
             (root/"assets").mkdir()
             (root/"assets"/"streamvar.ico").write_bytes((w.ROOT/"assets"/"streamvar.ico").read_bytes())
             (root/"START.vbs").write_text("WScript.Quit 0")
@@ -63,15 +63,23 @@ class Integration(unittest.TestCase):
                      SV_ARGS=subprocess.list2cmdline(w.start_arguments(root)),SV_ROOT=str(root),
                      SV_ICON=str(root/"assets"/"streamvar.ico"))
             script=r"""$ErrorActionPreference='Stop'
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 $link=(New-Object -ComObject WScript.Shell).CreateShortcut($env:SV_LINK)
-if ($link.TargetPath -ne $env:SV_TARGET) {throw 'target'}
-if ($link.Arguments -ne $env:SV_ARGS) {throw 'arguments'}
-if ($link.WorkingDirectory -ne $env:SV_ROOT) {throw 'working directory'}
-if (($link.IconLocation -replace ',\s*0$','') -ne $env:SV_ICON) {throw 'icon'}
+@{Target=$link.TargetPath; Arguments=$link.Arguments; WorkingDirectory=$link.WorkingDirectory; Icon=$link.IconLocation} | ConvertTo-Json -Compress
 """
             result=subprocess.run(["powershell.exe","-NoProfile","-NonInteractive","-Command",script],
                                   env=env,capture_output=True,timeout=30)
             self.assertEqual(result.returncode,0,result.stderr.decode(errors="replace"))
+            info=json.loads(result.stdout.decode("utf-8-sig"))
+            # Shell links may use expanded environment variables and short DOS paths.
+            target=os.path.expandvars(info["Target"])
+            self.assertTrue(os.path.isfile(target),repr(info))
+            self.assertTrue(os.path.samefile(target,env["SV_TARGET"]),repr(info))
+            self.assertEqual(info["Arguments"],env["SV_ARGS"])
+            self.assertTrue(os.path.samefile(os.path.expandvars(info["WorkingDirectory"]),str(root)),repr(info))
+            icon,index=info["Icon"].rsplit(",",1)
+            self.assertEqual(index.strip(),"0")
+            self.assertTrue(os.path.samefile(os.path.expandvars(icon),env["SV_ICON"]),repr(info))
     @unittest.skipUnless(sys.platform=="win32","native Windows test")
     def test_native_single_instance_signal(self):
         suffix=uuid.uuid4().hex
