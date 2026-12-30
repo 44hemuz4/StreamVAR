@@ -1,12 +1,13 @@
 """Small Windows GUI for Stream VAR. All OBS RPC runs off the GUI thread."""
-import queue, threading, time, sys, logging, traceback
+import queue, threading, time, sys, logging, traceback, shutil
+import updater
 from pathlib import Path
 from tray import WindowsTray
 import tkinter as tk
 from tkinter import ttk, messagebox
 from controller import Obs, Controller, Cancelled, setup
 from themes import THEMES, get_theme, load_theme, save_theme
-APP="Stream VAR 2.2"
+APP="Stream VAR "+updater.local_version()
 ROOT=Path(__file__).resolve().parent
 BG="#15171c"; PANEL="#202329"; RED="#d9142a"; FG="#f3f4f6"; MUTED="#a2aab8"
 
@@ -15,8 +16,8 @@ class App:
         self.root=root; self.events=queue.Queue(); self.worker=None
         self.stop=threading.Event(); self.controller=None; self.cooldown=0
         self.tray_ready=False; self.hidden=False
-        self.close_pending=False; self.exiting=False
-        root.title(APP); root.geometry("770x755"); root.minsize(730,720); root.configure(bg=BG)
+        self.close_pending=False; self.exiting=False; self.update_busy=False
+        root.title(APP); root.geometry("790x790"); root.minsize(750,755); root.configure(bg=BG)
         root.protocol("WM_DELETE_WINDOW",self.hide)
         root.report_callback_exception=self.callback_exception
         try: root.iconbitmap(str(ROOT/"assets"/"streamvar.ico"))
@@ -42,7 +43,7 @@ class App:
         pad=tk.Frame(root,bg=BG); pad.pack(fill="both",expand=True,padx=22,pady=20)
         top=tk.Frame(pad,bg=BG); top.pack(fill="x")
         tk.Label(top,text="VAR",font=("Segoe UI",30,"bold italic"),bg=RED,fg=FG,padx=12).pack(side="left")
-        tk.Label(top,text="  STREAM VAR 2.2",font=("Segoe UI",18,"bold"),bg=BG,fg=FG).pack(side="left")
+        tk.Label(top,text="  "+APP.upper(),font=("Segoe UI",18,"bold"),bg=BG,fg=FG).pack(side="left")
         tk.Label(pad,text="OBS WebSocket • локальное управление",bg=BG,fg=MUTED,font=("Segoe UI",10)).pack(anchor="w",pady=(8,14))
         theme_card=tk.Frame(pad,bg=PANEL,padx=12,pady=10); theme_card.pack(fill="x",pady=(0,12))
         theme_left=tk.Frame(theme_card,bg=PANEL); theme_left.pack(side="left",expand=True,fill="both",padx=(0,12))
@@ -85,13 +86,15 @@ class App:
         tk.Label(pad,textvariable=self.hotstatus,bg=BG,fg=MUTED,font=("Segoe UI",9),wraplength=680).pack(anchor="w")
         footer=tk.Frame(pad,bg=BG); footer.pack(fill="x",pady=(5,0))
         self.tray_hint=tk.StringVar(value="Подключаю системный трей…")
-        tk.Label(footer,textvariable=self.tray_hint,bg=BG,fg=MUTED,font=("Segoe UI",9),wraplength=430,justify="left").pack(side="left",anchor="w")
+        tk.Label(footer,textvariable=self.tray_hint,bg=BG,fg=MUTED,font=("Segoe UI",9),wraplength=320,justify="left").pack(side="left",anchor="w")
         self.button(footer,"Выход",self.close).pack(side="right")
+        self.update_button=self.button(footer,"Обновления",self.check_update)
+        self.update_button.pack(side="right",padx=(8,8))
         self.tray=WindowsTray(self.events,ROOT/"assets"/"streamvar.ico")
         self.tray.start()
         root.after(100,self.poll)
     def select_theme(self,_event=None):
-        if self.worker or self.close_pending:
+        if self.worker or self.close_pending or getattr(self,"update_busy",False):
             self.theme_choice.set(get_theme(self.theme_key).label); return
         selected=next((t for t in THEMES.values() if t.label==self.theme_choice.get()),None)
         if selected is None: return
@@ -120,7 +123,21 @@ class App:
         while True:
             try: kind,value=self.events.get_nowait()
             except queue.Empty: break
-            if kind=="hotkey":
+            if kind=="update_checked":
+                if value is not None and messagebox.askyesno(APP,f"Доступна версия {value[2]}. Скачать и установить? Stream VAR перезапустится.",parent=self.root):
+                    self.download_update(value)
+                else:
+                    self.update_busy=False; self.set_controls(True)
+                    self.action.set("Установлена последняя версия: "+updater.local_version() if value is None else "Обновление отложено.")
+            elif kind=="update_downloaded":
+                try:
+                    updater.start_helper(ROOT,value)
+                except Exception as e:
+                    shutil.rmtree(value,ignore_errors=True); self.finish_update_error(str(e))
+                else:
+                    self.destroy(); return
+            elif kind=="update_error": self.finish_update_error(value)
+            elif kind=="hotkey":
                 if value==1: self.launch("play")
                 elif value==2: self.cancel()
             elif kind=="hotstatus": self.hotstatus.set(value)
@@ -141,10 +158,11 @@ class App:
                 self.worker=None; self.controller=None
                 for b in (self.connect_button,self.setup_button,self.test_button,self.play_button): b.config(state="normal")
                 self.theme_menu.config(state="readonly")
+                if hasattr(self,"update_button"): self.update_button.config(state="normal")
                 if self.close_pending: self.destroy(); return
         self.root.after(100,self.poll)
     def launch(self,mode):
-        if self.worker or self.close_pending: return
+        if self.worker or self.close_pending or getattr(self,"update_busy",False): return
         if mode=="play" and time.monotonic()<self.cooldown:
             self.action.set(f"Подожди ещё {int(self.cooldown-time.monotonic())+1} сек., чтобы VAR не попал в новый повтор.")
             return
@@ -155,6 +173,7 @@ class App:
         self.stop.clear()
         for b in (self.connect_button,self.setup_button,self.test_button,self.play_button): b.config(state="disabled")
         self.theme_menu.config(state="disabled")
+        self.update_button.config(state="disabled")
         self.action.set("Подключаюсь к OBS…")
         def status(t): self.events.put(("status",t))
         def work():
@@ -175,6 +194,29 @@ class App:
                 self.events.put(("error",str(e) or type(e).__name__))
             finally: self.events.put(("done",bool(ctrl and ctrl.air)))
         self.worker=threading.Thread(target=work,daemon=True); self.worker.start()
+    def set_controls(self,enabled):
+        for b in (self.connect_button,self.setup_button,self.test_button,self.play_button,self.update_button):
+            b.config(state="normal" if enabled else "disabled")
+        self.theme_menu.config(state="readonly" if enabled else "disabled")
+    def check_update(self):
+        if self.worker or self.close_pending or self.update_busy: return
+        self.update_busy=True; self.set_controls(False)
+        self.action.set("Проверяю обновления на GitHub…")
+        self.update_task(updater.check,"update_checked")
+    def download_update(self,update):
+        self.update_busy=True; self.set_controls(False)
+        self.action.set("Скачиваю и проверяю файлы обновления…")
+        self.update_task(lambda:updater.download(update),"update_downloaded")
+    def update_task(self,func,event):
+        def work():
+            try: self.events.put((event,func()))
+            except Exception as e:
+                logging.exception("Update failed")
+                self.events.put(("update_error",str(e) or type(e).__name__))
+        threading.Thread(target=work,daemon=True).start()
+    def finish_update_error(self,error):
+        self.update_busy=False; self.set_controls(True)
+        self.action.set("Не удалось обновиться: "+error)
     def cancel(self):
         if self.worker: self.stop.set(); self.action.set("Отменяю…")
         else: self.action.set("Сейчас VAR не запущен.")
@@ -195,6 +237,8 @@ class App:
     def close(self):
         # Explicit Exit waits for Controller.finally to restore the OBS scene/audio.
         if self.close_pending: return
+        if getattr(self,"update_busy",False):
+            self.show(); self.action.set("Дождись завершения проверки или загрузки обновления."); return
         if self.worker:
             self.close_pending=True
             self.show()

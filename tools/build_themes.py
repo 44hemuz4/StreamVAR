@@ -1,5 +1,5 @@
 """Build original league-inspired media. Build only: Pillow + FFmpeg.
-Original whistle from the bundled Bundesliga theme is reused verbatim.
+Original bundled whistle is reused verbatim.
 No league logos, photographs, broadcast assets or other third-party graphics.
 """
 from pathlib import Path
@@ -11,10 +11,18 @@ FONT_DIR=Path(os.environ.get("STREAMVAR_FONT_DIR","/usr/share/fonts/truetype/dej
 BOLD="DejaVuSansCondensed-Bold.ttf"; ITALIC="DejaVuSansCondensed-BoldOblique.ttf"; REG="DejaVuSans.ttf"
 W,H=1280,720
 PALETTES={
-    "premier":("#240c3c","#52227a","#44efbf","#fafbff","АПЛ"),
-    "ligue1":("#101a27","#283e50","#dcff3e","#f4f7ed","ЛИГА 1"),
-    "laliga":("#e64e43","#922d4c","#ffdb69","#fffbec","ЛА ЛИГА"),
+    "bundesliga":("#14161a","#b9102a","#ed203c","#fafafa","BUNDESLIGA"),
+    "premier":("#210b3c","#532583","#44efbf","#fafbff","PREMIER LEAGUE"),
+    "ligue1":("#101a27","#283e50","#dcff3e","#f4f7ed","LIGUE 1"),
+    "laliga":("#e64e43","#922d4c","#ffdb69","#fffbec","LALIGA"),
     "rpl":("#101f42","#224875","#81d2f3","#f1f7fc","РПЛ"),
+}
+COPY={
+    "bundesliga":("VIDEOPRÜFUNG","LETZTE 30 SEKUNDEN","WIEDERHOLUNG","NICHT LIVE","30 SEK. · WIEDERHOLUNG"),
+    "premier":("VAR CHECK","LAST 30 SECONDS","INCIDENT REPLAY","NOT LIVE","REPLAY · 30 SEC"),
+    "ligue1":("VÉRIFICATION VIDÉO","30 DERNIÈRES SECONDES","RALENTI DE L’ACTION","PAS EN DIRECT","RALENTI · 30 S"),
+    "laliga":("REVISIÓN VAR","ÚLTIMOS 30 SEGUNDOS","REPETICIÓN DE LA JUGADA","NO ES DIRECTO","REPETICIÓN · 30 S"),
+    "rpl":("ВИДЕОПРОВЕРКА","ПОСЛЕДНИЕ 30 СЕКУНД","ПОВТОР ЭПИЗОДА","НЕ ПРЯМОЙ ЭФИР","ПОВТОР · 30 СЕК"),
 }
 def font(s,kind=BOLD): return ImageFont.truetype(str(FONT_DIR/kind),s)
 def txt(d,xy,s,n,col,kind=BOLD,anchor=None):
@@ -39,12 +47,30 @@ def frame(key,t):
     p=1-(1-min(1,t/.42))**3
     shift=int((1-p)*150)
     drift=int(36*math.sin(t*1.7))
-    if key=="premier":
+    headline,detail,replay,notlive,short=COPY[key]
+    if key=="bundesliga":
+        for i in range(-2,8):
+            x=i*220+drift
+            poly(d,[(x,0),(x+34,0),(x-310,720),(x-344,720)],"#25282e")
+        poly(d,[(0,0),(800,0),(230,720),(0,720)],"#a80f27")
+        poly(d,[(0,0),(480,0),(0,630)],accent)
+        txt(d,(72,70),name,27,white)
+        x=95-shift; y=176
+        poly(d,[(x+14,y+16),(x+1110,y+16),(x+1030,y+384),(x+14,y+384)],"#0e1013")
+        poly(d,[(x,y),(x+1100,y),(x+1020,y+368),(x,y+368)],white)
+        poly(d,[(x,y),(x+395,y),(x+315,y+368),(x,y+368)],mid)
+        screen(d,x+132,y+45,white,1.15)
+        txt(d,(x+172,y+212),"VAR",135,white,ITALIC,"mm")
+        txt(d,(x+405,y+72),headline,57,bg,ITALIC)
+        txt(d,(x+408,y+168),detail,30,bg)
+        progress(d,x+408,y+277,550,t,accent,"#dedee0")
+        txt(d,(76,661),replay,25,white)
+    elif key=="premier":
         # Rounded glass-like purple cards with a sharply contrasting mint stripe.
         d.ellipse((775+drift,-240,1440+drift,425),fill=mid)
         d.ellipse((-380,410,450,1250),outline="#43246b",width=58)
         poly(d,[(970+drift,0),(1100+drift,0),(680+drift,720),(550+drift,720)],"#351653")
-        box(d,(72,66,286,116),accent,25); txt(d,(179,91),name,23,bg,BOLD,"mm")
+        box(d,(72,66,352,116),accent,25); txt(d,(212,91),name,23,bg,BOLD,"mm")
         x=98-shift; y=200
         box(d,(x+8,y+12,x+1088,y+335),"#160a28",28)
         box(d,(x,y,x+1080,y+323),mid,28)
@@ -52,10 +78,10 @@ def frame(key,t):
         box(d,(x+275,y,x+330,y+323),accent)
         screen(d,x+125,y+29,bg,1.05)
         txt(d,(x+165,y+180),"VAR",124,bg,BOLD,"mm")
-        txt(d,(x+392,y+50),"ВИДЕОПРОВЕРКА",56,white)
-        txt(d,(x+395,y+140),"ПОВТОР ПОСЛЕДНИХ 30 СЕКУНД",25,accent)
+        txt(d,(x+392,y+50),headline,67,white)
+        txt(d,(x+395,y+140),detail,28,accent)
         progress(d,x+395,y+229,600,t,accent,"#6b4c91")
-        txt(d,(74,661),"ПОВТОР ЭПИЗОДА",23,white)
+        txt(d,(74,661),replay,23,white)
     elif key=="ligue1":
         # High-contrast geometric review board; the lime frame is intentionally offset.
         for x in range(-120,1450,96): d.line((x+drift,0,x-160+drift,H),fill=mid,width=2)
@@ -70,10 +96,10 @@ def frame(key,t):
         txt(d,(x+78,y+58),"VAR",143,accent,BOLD)
         screen(d,x+766,y+60,accent,1.45)
         d.line((x+75,y+211,x+900,y+211),fill=mid,width=3)
-        txt(d,(x+76,y+233),"ВИДЕОПРОВЕРКА",62,white)
-        txt(d,(x+77,y+315),"ПОСЛЕДНИЕ 30 СЕКУНД",23,white)
+        txt(d,(x+76,y+233),headline,56,white)
+        txt(d,(x+77,y+315),detail,23,white)
         progress(d,x+530,y+325,370,t,accent,mid)
-        txt(d,(79,661),"ПОВТОР ЭПИЗОДА",23,accent)
+        txt(d,(79,661),replay,23,accent)
     elif key=="laliga":
         # Warm, energetic color field with circular cut-outs and an angular title.
         d.ellipse((790+drift,-230,1440+drift,420),fill=accent)
@@ -87,11 +113,11 @@ def frame(key,t):
         box(d,(x+35,y+36,x+363,y+352),bg,20)
         screen(d,x+155,y+57,white,1.04)
         txt(d,(x+199,y+222),"VAR",125,white,ITALIC,"mm")
-        txt(d,(x+410,y+54),"ВИДЕО",69,"#401f35",ITALIC)
-        txt(d,(x+410,y+128),"ПРОВЕРКА",69,"#401f35",ITALIC)
-        txt(d,(x+414,y+240),"ПОСЛЕДНИЕ 30 СЕКУНД",25,mid)
+        txt(d,(x+410,y+54),"REVISIÓN",66,"#401f35",ITALIC)
+        txt(d,(x+410,y+128),"VAR",80,"#401f35",ITALIC)
+        txt(d,(x+414,y+240),detail,25,mid)
         progress(d,x+414,y+294,455,t,bg,"#e8cdb9")
-        txt(d,(78,662),"ПОВТОР ЭПИЗОДА",23,white)
+        txt(d,(78,662),replay,23,white)
     else:
         # Cool, faceted panels and diagonal light-blue striping.
         poly(d,[(780+drift,0),(1280,0),(1280,720),(850+drift,720),(1000,350)],mid)
@@ -108,39 +134,61 @@ def frame(key,t):
         box(d,(x+42,y+324,x+250,y+334),accent)
         txt(d,(x+412,y+62),"ВИДЕО",69,bg,ITALIC)
         txt(d,(x+412,y+136),"ПРОВЕРКА",69,bg,ITALIC)
-        txt(d,(x+416,y+249),"ПОСЛЕДНИЕ 30 СЕКУНД",25,mid)
+        txt(d,(x+416,y+249),detail,25,mid)
         progress(d,x+416,y+302,480,t,mid,"#d4e4ee")
-        txt(d,(77,660),"ПОВТОР ЭПИЗОДА",23,white)
+        txt(d,(77,660),replay,23,white)
     return im
 
 def overlay(key):
     bg,mid,accent,white,name=PALETTES[key]
     im=Image.new("RGBA",(1920,1080)); d=ImageDraw.Draw(im)
-    shape={"premier":22,"ligue1":0,"laliga":12,"rpl":5}[key]
-    box(d,(54,55,557,125),bg,shape)
-    if key=="rpl":
-        poly(d,[(55,55),(212,55),(193,125),(55,125)],mid)
-        txt(d,(130,91),"VAR",40,white,ITALIC,"mm")
+    headline,detail,replay,notlive,short=COPY[key]
+    shape={"bundesliga":0,"premier":29,"ligue1":0,"laliga":14,"rpl":5}[key]
+    if key=="bundesliga":
+        poly(d,[(54,55),(664,55),(647,135),(54,135)],bg)
+        poly(d,[(54,55),(209,55),(190,135),(54,135)],accent)
+        txt(d,(124,95),"VAR",43,white,ITALIC,"mm")
+        box(d,(54,135,647,141),accent)
+    elif key=="premier":
+        box(d,(54,55,664,135),bg,shape)
+        box(d,(54,55,205,135),accent,shape)
+        txt(d,(129,95),"VAR",43,bg,BOLD,"mm")
+    elif key=="ligue1":
+        box(d,(54,55,664,135),bg)
+        d.rectangle((54,55,664,135),outline=accent,width=3)
+        box(d,(54,55,199,135),accent)
+        txt(d,(127,95),"VAR",42,bg,BOLD,"mm")
     elif key=="laliga":
-        box(d,(54,55,193,125),white,shape); txt(d,(124,91),"VAR",40,bg,ITALIC,"mm")
+        box(d,(54,55,664,135),bg,shape)
+        box(d,(54,55,200,135),white,shape)
+        txt(d,(127,95),"VAR",44,bg,ITALIC,"mm")
+        d.arc((209,61,267,122),250,95,fill=accent,width=5)
     else:
-        box(d,(54,55,193,125),accent,shape); txt(d,(124,91),"VAR",40,bg,BOLD,"mm")
-    txt(d,(222,78),name,20,accent if key!="laliga" else white)
-    txt(d,(222,104),"ВИДЕОПРОВЕРКА",23,white,BOLD,"lm")
-    box(d,(1585,55,1865,107),bg,shape)
-    d.ellipse((1601,73,1617,89),fill=accent); txt(d,(1631,81),"НЕ ПРЯМОЙ ЭФИР",18,white,BOLD,"lm")
-    box(d,(55,965,382,1018),bg,shape)
-    txt(d,(75,990),"ПОВТОР · 30 СЕК",22,white,BOLD,"lm")
-    box(d,(55,1011,382,1017),accent)
+        poly(d,[(54,55),(664,55),(644,135),(54,135)],bg)
+        poly(d,[(54,55),(215,55),(191,135),(54,135)],mid)
+        txt(d,(126,95),"VAR",43,white,ITALIC,"mm")
+        box(d,(54,135,644,140),accent)
+    label_x=280 if key=="laliga" else 228
+    txt(d,(label_x,76),name,19,accent if key!="laliga" else white)
+    txt(d,(label_x,108),headline,26,white,BOLD,"lm")
+    badge_w=max(218,int(d.textlength(notlive,font=font(23)))+66)
+    badge_x=1865-badge_w
+    box(d,(badge_x,55,1865,111),bg,shape)
+    d.ellipse((badge_x+16,75,badge_x+32,91),fill=accent)
+    txt(d,(badge_x+46,83),notlive,23,white,BOLD,"lm")
+    short_w=max(315,int(d.textlength(short,font=font(25)))+42)
+    box(d,(55,965,55+short_w,1024),bg,shape)
+    txt(d,(75,991),short,25,white,BOLD,"lm")
+    box(d,(55,1017,55+short_w,1023),accent)
     return im
 
 def main():
     for key in PALETTES:
-        folder=ASSETS/"themes"/key; folder.mkdir(parents=True,exist_ok=True)
+        folder=ASSETS if key=="bundesliga" else ASSETS/"themes"/key; folder.mkdir(parents=True,exist_ok=True)
         overlay(key).save(folder/"replay_overlay.png")
         frame(key,1.7).save(folder/"intro_preview.png")
         frame(key,1.7).resize((256,144),Image.Resampling.LANCZOS).save(folder/"menu_preview.png")
-        args=["ffmpeg","-hide_banner","-loglevel","error","-y","-f","rawvideo","-pix_fmt","rgb24","-s","1280x720","-r","30","-i","pipe:0","-i",str(ASSETS/"var_intro.mp4"),"-map","0:v:0","-map","1:a:0","-c:v","libx264","-preset","fast","-crf","20","-pix_fmt","yuv420p","-c:a","copy","-movflags","+faststart","-t","2.2",str(folder/"var_intro.mp4")]
+        args=["ffmpeg","-hide_banner","-loglevel","error","-y","-f","rawvideo","-pix_fmt","rgb24","-s","1280x720","-r","30","-i","pipe:0","-i",str(ASSETS/"whistle.m4a"),"-map","0:v:0","-map","1:a:0","-c:v","libx264","-preset","fast","-crf","20","-pix_fmt","yuv420p","-c:a","copy","-movflags","+faststart","-t","2.2",str(folder/"var_intro.mp4")]
         process=subprocess.Popen(args,stdin=subprocess.PIPE)
         for i in range(66): process.stdin.write(frame(key,i/30).tobytes())
         process.stdin.close()
@@ -148,7 +196,7 @@ def main():
         print(key,flush=True)
     Image.open(ASSETS/"intro_preview.png").resize((256,144),Image.Resampling.LANCZOS).save(ASSETS/"menu_preview.png")
     # README comparison of actual intro artwork, not fake broadcast screenshots.
-    entries=[("bundesliga","Бундеслига",ASSETS)]+[(k,v[4],ASSETS/"themes"/k) for k,v in PALETTES.items()]
+    entries=[(k,v[4],ASSETS if k=="bundesliga" else ASSETS/"themes"/k) for k,v in PALETTES.items()]
     board=Image.new("RGB",(1440,970),"#141720"); d=ImageDraw.Draw(board)
     txt(d,(42,32),"STREAM VAR · 5 ОФОРМЛЕНИЙ",42,"#f7f8fb")
     for idx,(key,label,folder) in enumerate(entries):
