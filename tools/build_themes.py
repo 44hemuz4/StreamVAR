@@ -1,0 +1,170 @@
+"""Build original league-inspired media. Build only: Pillow + FFmpeg.
+Original whistle from the bundled Bundesliga theme is reused verbatim.
+No league logos, photographs, broadcast assets or other third-party graphics.
+"""
+from pathlib import Path
+import math, os, subprocess
+from PIL import Image, ImageDraw, ImageFont
+ROOT=Path(__file__).resolve().parents[1]
+ASSETS=ROOT/"assets"
+FONT_DIR=Path(os.environ.get("STREAMVAR_FONT_DIR","/usr/share/fonts/truetype/dejavu"))
+BOLD="DejaVuSansCondensed-Bold.ttf"; ITALIC="DejaVuSansCondensed-BoldOblique.ttf"; REG="DejaVuSans.ttf"
+W,H=1280,720
+PALETTES={
+    "premier":("#240c3c","#52227a","#44efbf","#fafbff","АПЛ"),
+    "ligue1":("#101a27","#283e50","#dcff3e","#f4f7ed","ЛИГА 1"),
+    "laliga":("#e64e43","#922d4c","#ffdb69","#fffbec","ЛА ЛИГА"),
+    "rpl":("#101f42","#224875","#81d2f3","#f1f7fc","РПЛ"),
+}
+def font(s,kind=BOLD): return ImageFont.truetype(str(FONT_DIR/kind),s)
+def txt(d,xy,s,n,col,kind=BOLD,anchor=None):
+    d.text(xy,s,fill=col,font=font(n,kind),anchor=anchor)
+def box(d,xy,col,r=0):
+    if r: d.rounded_rectangle(xy,radius=r,fill=col)
+    else: d.rectangle(xy,fill=col)
+def poly(d,pts,color): d.polygon(pts,fill=color)
+def progress(d,x,y,w,t,color,base):
+    box(d,(x,y,x+w,y+8),base,4)
+    finish=x+max(8,int(w*min(1,t/1.94)))
+    box(d,(x,y,finish,y+8),color,4)
+def screen(d,x,y,col,scale=1):
+    w=76*scale; h=52*scale; thick=max(2,int(5*scale))
+    d.rounded_rectangle((x,y,x+w,y+h),radius=6*scale,outline=col,width=thick)
+    poly(d,[(x+28*scale,y+13*scale),(x+50*scale,y+26*scale),(x+28*scale,y+39*scale)],col)
+    d.line((x+w/2,y+h,x+w/2,y+h+11*scale),fill=col,width=thick)
+    d.line((x+22*scale,y+h+11*scale,x+54*scale,y+h+11*scale),fill=col,width=thick)
+def frame(key,t):
+    bg,mid,accent,white,name=PALETTES[key]
+    im=Image.new("RGB",(W,H),bg); d=ImageDraw.Draw(im)
+    p=1-(1-min(1,t/.42))**3
+    shift=int((1-p)*150)
+    drift=int(36*math.sin(t*1.7))
+    if key=="premier":
+        # Rounded glass-like purple cards with a sharply contrasting mint stripe.
+        d.ellipse((775+drift,-240,1440+drift,425),fill=mid)
+        d.ellipse((-380,410,450,1250),outline="#43246b",width=58)
+        poly(d,[(970+drift,0),(1100+drift,0),(680+drift,720),(550+drift,720)],"#351653")
+        box(d,(72,66,286,116),accent,25); txt(d,(179,91),name,23,bg,BOLD,"mm")
+        x=98-shift; y=200
+        box(d,(x+8,y+12,x+1088,y+335),"#160a28",28)
+        box(d,(x,y,x+1080,y+323),mid,28)
+        box(d,(x,y,x+330,y+323),accent,28)
+        box(d,(x+275,y,x+330,y+323),accent)
+        screen(d,x+125,y+29,bg,1.05)
+        txt(d,(x+165,y+180),"VAR",124,bg,BOLD,"mm")
+        txt(d,(x+392,y+50),"ВИДЕОПРОВЕРКА",56,white)
+        txt(d,(x+395,y+140),"ПОВТОР ПОСЛЕДНИХ 30 СЕКУНД",25,accent)
+        progress(d,x+395,y+229,600,t,accent,"#6b4c91")
+        txt(d,(74,661),"ПОВТОР ЭПИЗОДА",23,white)
+    elif key=="ligue1":
+        # High-contrast geometric review board; the lime frame is intentionally offset.
+        for x in range(-120,1450,96): d.line((x+drift,0,x-160+drift,H),fill=mid,width=2)
+        poly(d,[(0,0),(215,0),(0,420)],mid)
+        poly(d,[(1280,0),(1280,720),(1040,720)],"#1b2938")
+        txt(d,(78,78),name,26,accent)
+        x=150+shift; y=156
+        d.rectangle((x,y,x+980,y+393),outline=accent,width=4)
+        for cx,cy,sx,sy in [(x,y,1,1),(x+980,y,-1,1),(x,y+393,1,-1),(x+980,y+393,-1,-1)]:
+            d.line((cx,cy,cx+sx*85,cy),fill=accent,width=13); d.line((cx,cy,cx,cy+sy*60),fill=accent,width=13)
+        box(d,(x+26,y+26,x+954,y+367),"#172532")
+        txt(d,(x+78,y+58),"VAR",143,accent,BOLD)
+        screen(d,x+766,y+60,accent,1.45)
+        d.line((x+75,y+211,x+900,y+211),fill=mid,width=3)
+        txt(d,(x+76,y+233),"ВИДЕОПРОВЕРКА",62,white)
+        txt(d,(x+77,y+315),"ПОСЛЕДНИЕ 30 СЕКУНД",23,white)
+        progress(d,x+530,y+325,370,t,accent,mid)
+        txt(d,(79,661),"ПОВТОР ЭПИЗОДА",23,accent)
+    elif key=="laliga":
+        # Warm, energetic color field with circular cut-outs and an angular title.
+        d.ellipse((790+drift,-230,1440+drift,420),fill=accent)
+        d.ellipse((835+drift,-182,1395+drift,375),fill=bg)
+        d.ellipse((-360,350,410,1120),fill=mid)
+        poly(d,[(0,0),(480,0),(0,520)],"#f66d51")
+        txt(d,(74,75),name,26,white)
+        x=144-shift; y=164
+        poly(d,[(x+12,y+15),(x+985,y+15),(x+925,y+403),(x+12,y+403)],mid)
+        poly(d,[(x,y),(x+980,y),(x+920,y+388),(x,y+388)],white)
+        box(d,(x+35,y+36,x+363,y+352),bg,20)
+        screen(d,x+155,y+57,white,1.04)
+        txt(d,(x+199,y+222),"VAR",125,white,ITALIC,"mm")
+        txt(d,(x+410,y+54),"ВИДЕО",69,"#401f35",ITALIC)
+        txt(d,(x+410,y+128),"ПРОВЕРКА",69,"#401f35",ITALIC)
+        txt(d,(x+414,y+240),"ПОСЛЕДНИЕ 30 СЕКУНД",25,mid)
+        progress(d,x+414,y+294,455,t,bg,"#e8cdb9")
+        txt(d,(78,662),"ПОВТОР ЭПИЗОДА",23,white)
+    else:
+        # Cool, faceted panels and diagonal light-blue striping.
+        poly(d,[(780+drift,0),(1280,0),(1280,720),(850+drift,720),(1000,350)],mid)
+        poly(d,[(0,0),(305,0),(95,720),(0,720)],"#192f56")
+        for i in range(7):
+            x=820+i*75+drift; d.line((x,0,x-310,H),fill="#2c507a",width=2)
+        box(d,(72,60,224,112),accent,12); txt(d,(148,86),name,24,bg,BOLD,"mm")
+        x=144+shift; y=162
+        poly(d,[(x+20,y+14),(x+1000,y+14),(x+920,y+412),(x+20,y+412)],"#0b142d")
+        poly(d,[(x,y),(x+994,y),(x+914,y+398),(x,y+398)],white)
+        poly(d,[(x,y),(x+373,y),(x+306,y+398),(x,y+398)],mid)
+        screen(d,x+119,y+58,accent,1.1)
+        txt(d,(x+154,y+217),"VAR",120,white,ITALIC,"mm")
+        box(d,(x+42,y+324,x+250,y+334),accent)
+        txt(d,(x+412,y+62),"ВИДЕО",69,bg,ITALIC)
+        txt(d,(x+412,y+136),"ПРОВЕРКА",69,bg,ITALIC)
+        txt(d,(x+416,y+249),"ПОСЛЕДНИЕ 30 СЕКУНД",25,mid)
+        progress(d,x+416,y+302,480,t,mid,"#d4e4ee")
+        txt(d,(77,660),"ПОВТОР ЭПИЗОДА",23,white)
+    return im
+
+def overlay(key):
+    bg,mid,accent,white,name=PALETTES[key]
+    im=Image.new("RGBA",(1920,1080)); d=ImageDraw.Draw(im)
+    shape={"premier":22,"ligue1":0,"laliga":12,"rpl":5}[key]
+    box(d,(54,55,557,125),bg,shape)
+    if key=="rpl":
+        poly(d,[(55,55),(212,55),(193,125),(55,125)],mid)
+        txt(d,(130,91),"VAR",40,white,ITALIC,"mm")
+    elif key=="laliga":
+        box(d,(54,55,193,125),white,shape); txt(d,(124,91),"VAR",40,bg,ITALIC,"mm")
+    else:
+        box(d,(54,55,193,125),accent,shape); txt(d,(124,91),"VAR",40,bg,BOLD,"mm")
+    txt(d,(222,78),name,20,accent if key!="laliga" else white)
+    txt(d,(222,104),"ВИДЕОПРОВЕРКА",23,white,BOLD,"lm")
+    box(d,(1585,55,1865,107),bg,shape)
+    d.ellipse((1601,73,1617,89),fill=accent); txt(d,(1631,81),"НЕ ПРЯМОЙ ЭФИР",18,white,BOLD,"lm")
+    box(d,(55,965,382,1018),bg,shape)
+    txt(d,(75,990),"ПОВТОР · 30 СЕК",22,white,BOLD,"lm")
+    box(d,(55,1011,382,1017),accent)
+    return im
+
+def main():
+    for key in PALETTES:
+        folder=ASSETS/"themes"/key; folder.mkdir(parents=True,exist_ok=True)
+        overlay(key).save(folder/"replay_overlay.png")
+        frame(key,1.7).save(folder/"intro_preview.png")
+        frame(key,1.7).resize((256,144),Image.Resampling.LANCZOS).save(folder/"menu_preview.png")
+        args=["ffmpeg","-hide_banner","-loglevel","error","-y","-f","rawvideo","-pix_fmt","rgb24","-s","1280x720","-r","30","-i","pipe:0","-i",str(ASSETS/"var_intro.mp4"),"-map","0:v:0","-map","1:a:0","-c:v","libx264","-preset","fast","-crf","20","-pix_fmt","yuv420p","-c:a","copy","-movflags","+faststart","-t","2.2",str(folder/"var_intro.mp4")]
+        process=subprocess.Popen(args,stdin=subprocess.PIPE)
+        for i in range(66): process.stdin.write(frame(key,i/30).tobytes())
+        process.stdin.close()
+        if process.wait(): raise RuntimeError(f"FFmpeg failed: {key}")
+        print(key,flush=True)
+    Image.open(ASSETS/"intro_preview.png").resize((256,144),Image.Resampling.LANCZOS).save(ASSETS/"menu_preview.png")
+    # README comparison of actual intro artwork, not fake broadcast screenshots.
+    entries=[("bundesliga","Бундеслига",ASSETS)]+[(k,v[4],ASSETS/"themes"/k) for k,v in PALETTES.items()]
+    board=Image.new("RGB",(1440,970),"#141720"); d=ImageDraw.Draw(board)
+    txt(d,(42,32),"STREAM VAR · 5 ОФОРМЛЕНИЙ",42,"#f7f8fb")
+    for idx,(key,label,folder) in enumerate(entries):
+        x=42+(idx%2)*698; y=112+(idx//2)*280
+        txt(d,(x,y),label,25,"#f7f8fb")
+        preview=Image.open(folder/"intro_preview.png").convert("RGB").resize((398,224),Image.Resampling.LANCZOS)
+        board.paste(preview,(x,y+35))
+        # Actual transparent replay graphic on a neutral color field.
+        base=Image.new("RGBA",(1920,1080),"#394756")
+        bd=ImageDraw.Draw(base)
+        for j in range(6): bd.line((0,j*210,1920,j*210),fill="#445667",width=2)
+        bd.line((960,0,960,1080),fill="#617487",width=3)
+        base.alpha_composite(Image.open(folder/"replay_overlay.png").convert("RGBA"))
+        small=base.convert("RGB").resize((252,142),Image.Resampling.LANCZOS)
+        board.paste(small,(x+410,y+35))
+        txt(d,(x+410,y+185),"Плашки повтора",18,"#b7c1d3")
+    (ROOT/"docs").mkdir(exist_ok=True)
+    board.save(ROOT/"docs"/"themes.png")
+if __name__=="__main__": main()

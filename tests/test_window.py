@@ -1,0 +1,44 @@
+"""Headless tests of app lifecycle. Native Windows tray needs a Windows desktop."""
+import pathlib,sys,queue,threading,unittest
+sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]))
+from app import App
+class Dummy:
+    def __init__(self): self.calls=[]
+    def __getattr__(self,n):
+        return lambda *a,**kw:self.calls.append((n,a,kw))
+class Lifecycle(unittest.TestCase):
+    def make(self):
+        a=App.__new__(App); a.root=Dummy(); a.tray=Dummy(); a.events=queue.Queue()
+        a.tray_ready=True; a.hidden=False; a.close_pending=False; a.exiting=False
+        a.worker=None; a.controller=None; a.stop=threading.Event(); a.action=Dummy()
+        a.state=Dummy(); a.hotstatus=Dummy(); a.tray_hint=Dummy()
+        a.connect_button=Dummy(); a.setup_button=Dummy(); a.test_button=Dummy(); a.play_button=Dummy()
+        a.cooldown=0; a.theme_menu=Dummy()
+        return a
+    def test_close_button_hides_without_cancel(self):
+        a=self.make(); a.worker=object(); a.hide()
+        self.assertTrue(a.hidden); self.assertFalse(a.stop.is_set())
+        self.assertEqual(a.root.calls[0][0],"withdraw")
+        self.assertFalse(a.close_pending)
+    def test_tray_restore(self):
+        a=self.make(); a.hide(); a.events.put(("trayopen",None)); a.poll()
+        self.assertFalse(a.hidden); self.assertTrue(any(c[0]=="deiconify" for c in a.root.calls))
+    def test_hotkey_works_while_hidden(self):
+        a=self.make(); a.hide(); called=[]; a.launch=called.append
+        a.events.put(("hotkey",1)); a.poll(); self.assertEqual(called,["play"])
+    def test_no_tray_falls_back_to_minimize(self):
+        a=self.make(); a.tray_ready=False; a.hide()
+        self.assertFalse(a.hidden); self.assertEqual(a.root.calls[0][0],"iconify")
+    def test_lost_tray_restores_window(self):
+        a=self.make(); a.hide(); a.events.put(("trayready",False)); a.poll()
+        self.assertFalse(a.hidden); self.assertTrue(any(c[0]=="deiconify" for c in a.root.calls))
+    def test_tray_quit_waits_for_worker(self):
+        a=self.make(); a.hide(); a.worker=object(); a.events.put(("trayexit",None)); a.poll()
+        self.assertTrue(a.close_pending); self.assertTrue(a.stop.is_set()); self.assertFalse(a.exiting)
+        a.events.put(("done",True)); a.poll(); self.assertTrue(a.exiting)
+        self.assertEqual(a.tray.calls[0][0],"stop")
+        self.assertEqual(a.root.calls[-1][0],"destroy")
+    def test_quit_when_idle(self):
+        a=self.make(); a.events.put(("trayexit",None)); a.poll()
+        self.assertTrue(a.exiting); self.assertEqual(a.root.calls[-1][0],"destroy")
+if __name__=="__main__": unittest.main(verbosity=2)

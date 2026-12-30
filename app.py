@@ -1,0 +1,230 @@
+"""Small Windows GUI for Stream VAR. All OBS RPC runs off the GUI thread."""
+import queue, threading, time, sys, logging, traceback
+from pathlib import Path
+from tray import WindowsTray
+import tkinter as tk
+from tkinter import ttk, messagebox
+from controller import Obs, Controller, Cancelled, setup
+from themes import THEMES, get_theme, load_theme, save_theme
+APP="Stream VAR 2.2"
+ROOT=Path(__file__).resolve().parent
+BG="#15171c"; PANEL="#202329"; RED="#d9142a"; FG="#f3f4f6"; MUTED="#a2aab8"
+
+class App:
+    def __init__(self,root):
+        self.root=root; self.events=queue.Queue(); self.worker=None
+        self.stop=threading.Event(); self.controller=None; self.cooldown=0
+        self.tray_ready=False; self.hidden=False
+        self.close_pending=False; self.exiting=False
+        root.title(APP); root.geometry("770x755"); root.minsize(730,720); root.configure(bg=BG)
+        root.protocol("WM_DELETE_WINDOW",self.hide)
+        root.report_callback_exception=self.callback_exception
+        try: root.iconbitmap(str(ROOT/"assets"/"streamvar.ico"))
+        except tk.TclError: pass
+        style=ttk.Style(root); style.theme_use("clam")
+        style.configure("TEntry",fieldbackground=PANEL,foreground=FG,insertcolor=FG,padding=7)
+        style.configure("TCombobox",fieldbackground=PANEL,foreground=FG,background=PANEL,
+                        arrowcolor=FG,padding=7)
+        style.map("TCombobox",fieldbackground=[("readonly",PANEL)],foreground=[("readonly",FG)])
+        root.option_add("*TCombobox*Listbox.background",PANEL)
+        root.option_add("*TCombobox*Listbox.foreground",FG)
+        root.option_add("*TCombobox*Listbox.selectBackground","#493445")
+        root.option_add("*TCombobox*Listbox.selectForeground",FG)
+        style.configure("TCheckbutton",background=BG,foreground=FG)
+        style.configure("Horizontal.TScale",background=BG,troughcolor=PANEL)
+        self.port=tk.StringVar(value="4455"); self.password=tk.StringVar()
+        self.volume=tk.IntVar(value=65); self.mute=tk.BooleanVar(value=True)
+        self.state=tk.StringVar(value="Не подключён")
+        self.action=tk.StringVar(value="Выбери оформление, подключись к OBS и запусти VAR.")
+        self.theme_key=load_theme()
+        self.theme_choice=tk.StringVar(value=get_theme(self.theme_key).label)
+        self.theme_description=tk.StringVar()
+        pad=tk.Frame(root,bg=BG); pad.pack(fill="both",expand=True,padx=22,pady=20)
+        top=tk.Frame(pad,bg=BG); top.pack(fill="x")
+        tk.Label(top,text="VAR",font=("Segoe UI",30,"bold italic"),bg=RED,fg=FG,padx=12).pack(side="left")
+        tk.Label(top,text="  STREAM VAR 2.2",font=("Segoe UI",18,"bold"),bg=BG,fg=FG).pack(side="left")
+        tk.Label(pad,text="OBS WebSocket • локальное управление",bg=BG,fg=MUTED,font=("Segoe UI",10)).pack(anchor="w",pady=(8,14))
+        theme_card=tk.Frame(pad,bg=PANEL,padx=12,pady=10); theme_card.pack(fill="x",pady=(0,12))
+        theme_left=tk.Frame(theme_card,bg=PANEL); theme_left.pack(side="left",expand=True,fill="both",padx=(0,12))
+        tk.Label(theme_left,text="ОФОРМЛЕНИЕ VAR",bg=PANEL,fg=MUTED,font=("Segoe UI",10,"bold")).pack(anchor="w",pady=(2,7))
+        self.theme_menu=ttk.Combobox(theme_left,textvariable=self.theme_choice,
+                                     values=[t.label for t in THEMES.values()],state="readonly",font=("Segoe UI",11))
+        self.theme_menu.pack(fill="x",anchor="w")
+        self.theme_menu.bind("<<ComboboxSelected>>",self.select_theme)
+        tk.Label(theme_left,textvariable=self.theme_description,bg=PANEL,fg=MUTED,font=("Segoe UI",10),
+                 wraplength=325,justify="left").pack(anchor="w",fill="x",pady=(12,0))
+        self.preview=tk.Label(theme_card,bg="#111217",bd=0,highlightthickness=0)
+        self.preview.pack(side="right",anchor="center")
+        self.update_preview()
+        conn=tk.Frame(pad,bg=BG); conn.pack(fill="x")
+        self.label(conn,"Порт").grid(row=0,column=0,sticky="w"); self.label(conn,"Пароль WebSocket").grid(row=0,column=1,sticky="w",padx=12)
+        ttk.Entry(conn,textvariable=self.port,width=9).grid(row=1,column=0,sticky="ew",pady=4)
+        ttk.Entry(conn,textvariable=self.password,show="•").grid(row=1,column=1,sticky="ew",padx=12,pady=4)
+        conn.columnconfigure(1,weight=1)
+        self.connect_button=self.button(conn,"Проверить связь",lambda:self.launch("connect"))
+        self.connect_button.grid(row=1,column=2)
+        tk.Label(pad,textvariable=self.state,bg=BG,fg="#75d9a1",font=("Segoe UI",10)).pack(anchor="w",pady=(6,12))
+        row=tk.Frame(pad,bg=BG); row.pack(fill="x")
+        self.setup_button=self.button(row,"1. Настроить сцену",lambda:self.launch("setup"))
+        self.setup_button.pack(side="left",expand=True,fill="x",padx=(0,5))
+        self.test_button=self.button(row,"2. Тест заставки",lambda:self.launch("test"))
+        self.test_button.pack(side="left",expand=True,fill="x",padx=(5,0))
+        volrow=tk.Frame(pad,bg=BG); volrow.pack(fill="x",pady=(12,0))
+        self.label(volrow,"Свисток").pack(side="left")
+        tk.Scale(volrow,variable=self.volume,from_=0,to=100,orient="horizontal",bg=BG,fg=FG,
+                 highlightthickness=0,troughcolor=PANEL,activebackground=RED,length=220).pack(side="left",fill="x",expand=True,padx=12)
+        ttk.Checkbutton(pad,text="Приглушать глобальный микрофон и звук ПК",variable=self.mute).pack(anchor="w",pady=(0,12))
+        row2=tk.Frame(pad,bg=BG); row2.pack(fill="x")
+        self.play_button=self.button(row2,"ПОВТОР 30 СЕК.  ·  F8",lambda:self.launch("play"),red=True)
+        self.play_button.pack(side="left",fill="x",expand=True,padx=(0,5))
+        self.cancel_button=self.button(row2,"ОТМЕНА  ·  F9",self.cancel)
+        self.cancel_button.pack(side="left",fill="x",expand=True,padx=(5,0))
+        tk.Label(pad,textvariable=self.action,bg=PANEL,fg=FG,anchor="w",justify="left",
+                 wraplength=670,font=("Segoe UI",11),padx=12,pady=13).pack(fill="x",pady=12)
+        self.hotstatus=tk.StringVar(value="")
+        tk.Label(pad,textvariable=self.hotstatus,bg=BG,fg=MUTED,font=("Segoe UI",9),wraplength=680).pack(anchor="w")
+        footer=tk.Frame(pad,bg=BG); footer.pack(fill="x",pady=(5,0))
+        self.tray_hint=tk.StringVar(value="Подключаю системный трей…")
+        tk.Label(footer,textvariable=self.tray_hint,bg=BG,fg=MUTED,font=("Segoe UI",9),wraplength=430,justify="left").pack(side="left",anchor="w")
+        self.button(footer,"Выход",self.close).pack(side="right")
+        self.tray=WindowsTray(self.events,ROOT/"assets"/"streamvar.ico")
+        self.tray.start()
+        root.after(100,self.poll)
+    def select_theme(self,_event=None):
+        if self.worker or self.close_pending:
+            self.theme_choice.set(get_theme(self.theme_key).label); return
+        selected=next((t for t in THEMES.values() if t.label==self.theme_choice.get()),None)
+        if selected is None: return
+        self.theme_key=selected.key
+        self.update_preview()
+        saved=save_theme(self.theme_key)
+        self.action.set("Оформление изменено. Следующий тест или повтор использует новую тему." if saved else
+                        "Тема выбрана, но не удалось сохранить её для следующего запуска.")
+    def update_preview(self):
+        theme=get_theme(self.theme_key)
+        self.theme_description.set(theme.description)
+        try:
+            self.preview_image=tk.PhotoImage(file=str(theme.preview))
+            self.preview.config(image=self.preview_image,text="")
+        except (tk.TclError,OSError):
+            self.preview_image=None
+            self.preview.config(image="",text="Предпросмотр недоступен",fg=MUTED,width=30,pady=50)
+    def label(self,parent,text):
+        return tk.Label(parent,text=text,bg=BG,fg=MUTED,font=("Segoe UI",10))
+    def button(self,parent,text,command,red=False):
+        return tk.Button(parent,text=text,command=command,font=("Segoe UI",10,"bold"),bg=RED if red else PANEL,
+                         fg=FG,activebackground="#a70e20" if red else "#353941",activeforeground=FG,
+                         relief="flat",bd=0,padx=14,pady=11,cursor="hand2",disabledforeground="#737b87")
+    def poll(self):
+        if self.exiting: return
+        while True:
+            try: kind,value=self.events.get_nowait()
+            except queue.Empty: break
+            if kind=="hotkey":
+                if value==1: self.launch("play")
+                elif value==2: self.cancel()
+            elif kind=="hotstatus": self.hotstatus.set(value)
+            elif kind=="trayready":
+                self.tray_ready=bool(value)
+                self.tray_hint.set("Крестик — свернуть в трей." if self.tray_ready else "Трей недоступен. Крестик — свернуть на панель задач.")
+                if not self.tray_ready and self.hidden: self.show()
+            elif kind=="trayopen": self.show()
+            elif kind=="trayexit":
+                self.close()
+                if self.exiting: return
+
+            elif kind=="status": self.action.set(value)
+            elif kind=="connected": self.state.set(value)
+            elif kind=="error": self.action.set("Ошибка: "+value)
+            elif kind=="done":
+                if value: self.cooldown=time.monotonic()+30
+                self.worker=None; self.controller=None
+                for b in (self.connect_button,self.setup_button,self.test_button,self.play_button): b.config(state="normal")
+                self.theme_menu.config(state="readonly")
+                if self.close_pending: self.destroy(); return
+        self.root.after(100,self.poll)
+    def launch(self,mode):
+        if self.worker or self.close_pending: return
+        if mode=="play" and time.monotonic()<self.cooldown:
+            self.action.set(f"Подожди ещё {int(self.cooldown-time.monotonic())+1} сек., чтобы VAR не попал в новый повтор.")
+            return
+        try:
+            port=int(self.port.get()); assert 1<=port<=65535
+        except (ValueError,AssertionError): self.action.set("Укажи правильный порт OBS (обычно 4455)."); return
+        password=self.password.get(); volume=self.volume.get(); mute=self.mute.get(); theme=self.theme_key
+        self.stop.clear()
+        for b in (self.connect_button,self.setup_button,self.test_button,self.play_button): b.config(state="disabled")
+        self.theme_menu.config(state="disabled")
+        self.action.set("Подключаюсь к OBS…")
+        def status(t): self.events.put(("status",t))
+        def work():
+            ctrl=None
+            try:
+                if mode in ("connect","setup"):
+                    with Obs(port,password) as o:
+                        v=o.call("GetVersion")
+                        self.events.put(("connected","OBS "+v["obsVersion"]+" · WebSocket "+v["obsWebSocketVersion"]))
+                        if mode=="setup": setup(o,volume,theme); status("Сцена создана. Вернись на игровую сцену и проверь заставку.")
+                        else: status("Соединение установлено.")
+                else:
+                    ctrl=Controller(port,password,status,self.stop,volume,mute,theme)
+                    ctrl.run(test=mode=="test")
+            except Cancelled as e: status(str(e))
+            except Exception as e:
+                logging.exception("OBS operation %s failed",mode)
+                self.events.put(("error",str(e) or type(e).__name__))
+            finally: self.events.put(("done",bool(ctrl and ctrl.air)))
+        self.worker=threading.Thread(target=work,daemon=True); self.worker.start()
+    def cancel(self):
+        if self.worker: self.stop.set(); self.action.set("Отменяю…")
+        else: self.action.set("Сейчас VAR не запущен.")
+    def hide(self):
+        # The close button must NOT cancel playback or stop the hotkey thread.
+        if self.close_pending: return
+        if self.tray_ready:
+            self.hidden=True
+            self.root.withdraw()
+        else:
+            self.root.iconify()
+    def show(self):
+        self.hidden=False
+        self.root.deiconify()
+        self.root.lift()
+        try: self.root.focus_force()
+        except tk.TclError: pass
+    def close(self):
+        # Explicit Exit waits for Controller.finally to restore the OBS scene/audio.
+        if self.close_pending: return
+        if self.worker:
+            self.close_pending=True
+            self.show()
+            self.cancel()
+        else: self.destroy()
+    def destroy(self):
+        if self.exiting: return
+        self.exiting=True
+        self.tray.stop()
+        self.root.destroy()
+    def callback_exception(self,exc,value,tb):
+        logging.error("GUI callback failed",exc_info=(exc,value,tb))
+        self.action.set("Ошибка интерфейса. Подробности в streamvar.log.")
+
+
+if __name__=="__main__":
+    try:
+        logging.basicConfig(filename=ROOT/"streamvar.log",level=logging.INFO,
+                            format="%(asctime)s %(levelname)s %(message)s",encoding="utf-8")
+    except OSError:
+        logging.basicConfig(level=logging.INFO)
+    try:
+        root=tk.Tk(); App(root); root.mainloop()
+    except Exception as e:
+        logging.exception("Startup failed")
+        try:
+            if "root" not in globals():
+                root=tk.Tk()
+                root.withdraw()
+            messagebox.showerror(APP,"Не удалось запустить Stream VAR.\n"+str(e)+"\nПодробности: streamvar.log")
+        except Exception: pass
+        raise SystemExit(1)
+
