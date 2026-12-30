@@ -145,11 +145,11 @@ class App:
         self.action.set("Создаю ярлык StreamVAR…")
         def work():
             try:
-                win.create_desktop_shortcut(ROOT)
-                self.events.put(("shortcut_done",None))
+                path=win.create_desktop_shortcut(ROOT)
+                self.events.put(("shortcut_done",(True,str(path))))
             except Exception as e:
                 logging.exception("Desktop shortcut failed")
-                self.events.put(("shortcut_done",str(e)))
+                self.events.put(("shortcut_done",(False,str(e))))
         threading.Thread(target=work,daemon=True).start()
     def select_theme(self,_event=None):
         if self.worker or self.close_pending or getattr(self,"update_busy",False):
@@ -186,7 +186,8 @@ class App:
             if kind=="shortcut_done":
                 self.shortcut_pending=False
                 self.shortcut_button.config(state="normal")
-                self.action.set("Не удалось создать ярлык: "+value if value else "Ярлык StreamVAR создан на рабочем столе.")
+                ok,detail=value
+                self.action.set("Ярлык StreamVAR создан: "+detail if ok else "Не удалось создать ярлык: "+detail)
             elif kind=="update_checked":
                 if value is not None and messagebox.askyesno(APP,f"Доступна версия {value[2]}. Скачать и установить? Stream VAR перезапустится.",parent=self.root):
                     self.download_update(value)

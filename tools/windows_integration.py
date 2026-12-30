@@ -5,6 +5,7 @@ from pathlib import Path
 import os
 import subprocess
 import sys
+import uuid
 
 ROOT=Path(__file__).resolve().parents[1]
 RUN_KEY=r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -58,19 +59,95 @@ def set_startup(enabled, root=ROOT):
     return startup_enabled()
 
 
+# Native COM interfaces, no scripting host or subprocess required.
+class GUID(C.Structure):
+    _fields_=[("Data1",C.c_uint32),("Data2",C.c_uint16),("Data3",C.c_uint16),("Data4",C.c_ubyte*8)]
+
+
+def guid(value):
+    return GUID.from_buffer_copy(uuid.UUID(value).bytes_le)
+
+
+def check_hresult(result,operation):
+    code=result & 0xFFFFFFFF
+    if code & 0x80000000:
+        try: detail=C.FormatError(code).strip()
+        except (AttributeError,OSError,ValueError): detail=""
+        raise OSError(f"{operation}: HRESULT 0x{code:08X}"+(f" — {detail}" if detail else ""))
+
+
+def win_function(dll,name,restype,*argtypes):
+    fn=getattr(dll,name)
+    fn.restype=restype
+    fn.argtypes=list(argtypes)
+    return fn
+
+
+def desktop_directory():
+    """Resolve the actual per-user Desktop, including redirected OneDrive folders."""
+    require_windows()
+    shell=C.WinDLL("shell32",use_last_error=True)
+    ole=C.WinDLL("ole32",use_last_error=True)
+    folder=guid("B4BFCC3A-DB2C-424C-B029-7FE99A87C641")
+    out=C.c_void_p()
+    find=win_function(shell,"SHGetKnownFolderPath",C.c_long,C.POINTER(GUID),W.DWORD,W.HANDLE,C.POINTER(C.c_void_p))
+    free=win_function(ole,"CoTaskMemFree",None,C.c_void_p)
+    try:
+        check_hresult(find(C.byref(folder),0,None,C.byref(out)),"Не удалось определить рабочий стол")
+        if not out.value: raise OSError("Windows не вернула папку рабочего стола.")
+        path=Path(C.wstring_at(out.value))
+        if not path.is_dir(): raise FileNotFoundError(f"Папка рабочего стола недоступна: {path}")
+        return path
+    finally:
+        if out.value: free(out)
+
+
+def com_method(interface,index,restype,*argtypes):
+    table=C.cast(interface,C.POINTER(C.POINTER(C.c_void_p))).contents
+    return C.WINFUNCTYPE(restype,C.c_void_p,*argtypes)(table[index])
+
+
+def save_shell_link(path,target,arguments,working_directory,icon):
+    """Use IShellLinkW and IPersistFile directly rather than cscript/VBScript."""
+    ole=C.WinDLL("ole32",use_last_error=True)
+    init=win_function(ole,"CoInitializeEx",C.c_long,C.c_void_p,W.DWORD)
+    uninit=win_function(ole,"CoUninitialize",None)
+    create=win_function(ole,"CoCreateInstance",C.c_long,C.POINTER(GUID),C.c_void_p,W.DWORD,C.POINTER(GUID),C.POINTER(C.c_void_p))
+    clsid=guid("00021401-0000-0000-C000-000000000046")
+    iid_link=guid("000214F9-0000-0000-C000-000000000046")
+    iid_file=guid("0000010B-0000-0000-C000-000000000046")
+    link=C.c_void_p(); persist=C.c_void_p()
+    check_hresult(init(None,2),"Инициализация COM")
+    try:
+        check_hresult(create(C.byref(clsid),None,1,C.byref(iid_link),C.byref(link)),"Создание ярлыка Windows")
+        def set_text(index,value,label):
+            check_hresult(com_method(link,index,C.c_long,W.LPCWSTR)(link,str(value)),label)
+        set_text(20,target,"Путь запуска")
+        set_text(11,arguments,"Аргументы запуска")
+        set_text(9,working_directory,"Рабочая папка")
+        set_text(7,"StreamVAR - OBS replay","Описание")
+        check_hresult(com_method(link,17,C.c_long,W.LPCWSTR,C.c_int)(link,str(icon),0),"Иконка ярлыка")
+        query=com_method(link,0,C.c_long,C.POINTER(GUID),C.POINTER(C.c_void_p))
+        check_hresult(query(link,C.byref(iid_file),C.byref(persist)),"Подготовка сохранения ярлыка")
+        check_hresult(com_method(persist,6,C.c_long,W.LPCWSTR,W.BOOL)(persist,str(path),True),"Сохранение ярлыка")
+    finally:
+        if persist.value: com_method(persist,2,W.ULONG)(persist)
+        if link.value: com_method(link,2,W.ULONG)(link)
+        uninit()
+
+
 def create_desktop_shortcut(root=ROOT):
-    """Use WScript.Shell's actual Desktop folder (including OneDrive redirection)."""
     require_windows()
     root=Path(root).resolve()
-    for path in (root/"START.vbs",root/"assets"/"streamvar.ico",root/"tools"/"create_shortcut.vbs"):
-        if not path.is_file(): raise FileNotFoundError(str(path))
-    args=[str(system_script("cscript.exe")),"//nologo","//B",str(root/"tools"/"create_shortcut.vbs"),
-          str(system_script("wscript.exe")),subprocess.list2cmdline(start_arguments(root)),str(root),
-          str(root/"assets"/"streamvar.ico")]
-    result=subprocess.run(args,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0),timeout=15,
-                          stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-    if result.returncode:
-        raise OSError(f"Не удалось создать ярлык (код {result.returncode}).")
+    icon=root/"assets"/"streamvar.ico"
+    target=system_script("wscript.exe")
+    for path in (root/"START.vbs",icon,target):
+        if not path.is_file(): raise FileNotFoundError(f"Не найден файл: {path}")
+    path=desktop_directory()/"StreamVAR.lnk"
+    save_shell_link(path,target,subprocess.list2cmdline(start_arguments(root)),root,icon)
+    if not path.is_file():
+        raise OSError(f"Windows не сохранила ярлык: {path}")
+    return path
 
 
 def set_app_id():

@@ -1,5 +1,5 @@
 """Windows integration tests: no modifications to the real user's startup/desktop."""
-import os,pathlib,subprocess,sys,unittest,uuid
+import os,pathlib,subprocess,sys,tempfile,unittest,uuid
 from unittest.mock import patch,MagicMock
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]))
 from tools import windows_integration as w
@@ -21,15 +21,57 @@ class Integration(unittest.TestCase):
             self.assertFalse(w.set_startup(False))
             reg.DeleteValue.assert_called_once_with(reg.OpenKey.return_value.__enter__.return_value,w.RUN_NAME)
     def test_shortcut_targets_launcher_and_icon(self):
-        with patch.object(w,"require_windows"),patch.dict(os.environ,{"SystemRoot":r"C:\Windows"}),patch.object(w.subprocess,"run",return_value=subprocess.CompletedProcess([],0)) as run:
-            w.create_desktop_shortcut()
-        args=run.call_args.args[0]
-        self.assertIn("cscript.exe",args[0])
-        self.assertIn("create_shortcut.vbs",args[3])
-        self.assertIn("wscript.exe",args[4])
-        self.assertIn("START.vbs",args[5])
-        self.assertNotIn("--tray",args[5])
-        self.assertTrue(args[7].endswith("streamvar.ico"))
+        with tempfile.TemporaryDirectory() as d:
+            base=pathlib.Path(d)
+            root=base/"Папка с пробелами"; root.mkdir()
+            (root/"assets").mkdir(); (root/"assets"/"streamvar.ico").touch(); (root/"START.vbs").touch()
+            target=base/"wscript.exe"; target.touch()
+            desktop=base/"Desktop"; desktop.mkdir()
+            def save(path,*args): path.touch()
+            with patch.object(w,"require_windows"),patch.object(w,"system_script",return_value=target),patch.object(w,"desktop_directory",return_value=desktop),patch.object(w,"save_shell_link",side_effect=save) as native:
+                result=w.create_desktop_shortcut(root)
+            path,exe,args,work,icon=native.call_args.args
+            self.assertEqual(result,desktop/"StreamVAR.lnk")
+            self.assertEqual(path,result)
+            self.assertEqual(exe,target)
+            self.assertIn('"'+str(root/"START.vbs")+'"',args)
+            self.assertNotIn("--tray",args)
+            self.assertEqual(work,root)
+            self.assertEqual(icon,root/"assets"/"streamvar.ico")
+    def test_hresult_reports_specific_stage(self):
+        w.check_hresult(0,"ok"); w.check_hresult(1,"ok")
+        with self.assertRaisesRegex(OSError,"Сохранение.*0x80070005"):
+            w.check_hresult(-2147024891,"Сохранение")
+    @unittest.skipUnless(sys.platform=="win32","native Windows test")
+    def test_native_shortcut_with_unicode_and_spaces(self):
+        # Never create files on the actual desktop in CI.
+        with tempfile.TemporaryDirectory() as d:
+            base=pathlib.Path(d)
+            root=base/"Папка стримера"; root.mkdir()
+            (root/"assets").mkdir()
+            (root/"assets"/"streamvar.ico").write_bytes((w.ROOT/"assets"/"streamvar.ico").read_bytes())
+            (root/"START.vbs").write_text("WScript.Quit 0")
+            desktop=base/"Рабочий стол"; desktop.mkdir()
+            with patch.object(w,"desktop_directory",return_value=desktop):
+                path=w.create_desktop_shortcut(root)
+                # Re-creating an existing link must work too.
+                self.assertEqual(w.create_desktop_shortcut(root),path)
+            self.assertTrue(path.is_file())
+            self.assertGreater(path.stat().st_size,76)
+            # Verify properties via an independent Windows shell shortcut reader.
+            env=dict(os.environ,SV_LINK=str(path),SV_TARGET=str(w.system_script("wscript.exe")),
+                     SV_ARGS=subprocess.list2cmdline(w.start_arguments(root)),SV_ROOT=str(root),
+                     SV_ICON=str(root/"assets"/"streamvar.ico"))
+            script=r"""$ErrorActionPreference='Stop'
+$link=(New-Object -ComObject WScript.Shell).CreateShortcut($env:SV_LINK)
+if ($link.TargetPath -ne $env:SV_TARGET) {throw 'target'}
+if ($link.Arguments -ne $env:SV_ARGS) {throw 'arguments'}
+if ($link.WorkingDirectory -ne $env:SV_ROOT) {throw 'working directory'}
+if (($link.IconLocation -replace ',\s*0$','') -ne $env:SV_ICON) {throw 'icon'}
+"""
+            result=subprocess.run(["powershell.exe","-NoProfile","-NonInteractive","-Command",script],
+                                  env=env,capture_output=True,timeout=30)
+            self.assertEqual(result.returncode,0,result.stderr.decode(errors="replace"))
     @unittest.skipUnless(sys.platform=="win32","native Windows test")
     def test_native_single_instance_signal(self):
         suffix=uuid.uuid4().hex
