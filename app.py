@@ -1,5 +1,5 @@
 """Small Windows GUI for Stream VAR. All OBS RPC runs off the GUI thread."""
-import queue, threading, time, sys, logging, traceback, shutil
+import queue, threading, time, sys, logging, traceback, shutil, os
 import updater
 from tools import windows_integration as win
 from pathlib import Path
@@ -8,10 +8,11 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 from controller import Obs, Controller, Cancelled, setup
 from themes import THEMES, get_theme, load_theme, save_theme, load_hw_decode, save_hw_decode
+from tools.midnight import apply_style, BG, PANEL, SIDEBAR, ACC, TEXT as FG, MUTED, MINT, HOVER
 APP="Stream VAR "+updater.local_version()
 ROOT=Path(__file__).resolve().parent
 ACTIVE_POLL_MS=100; IDLE_TRAY_POLL_MS=250
-BG="#15171c"; PANEL="#202329"; RED="#d9142a"; FG="#f3f4f6"; MUTED="#a2aab8"
+RED=ACC
 
 class App:
     def __init__(self,root,instance=None,start_in_tray=False):
@@ -19,22 +20,14 @@ class App:
         self.stop=threading.Event(); self.controller=None; self.cooldown=0
         self.tray_ready=False; self.hidden=bool(start_in_tray and sys.platform=="win32")
         self.close_pending=False; self.exiting=False; self.update_busy=False; self.shortcut_pending=False
-        root.title(APP); root.geometry("790x820"); root.minsize(750,745); root.configure(bg=BG)
-        root.protocol("WM_DELETE_WINDOW",self.hide)
+        self.update_stop=threading.Event(); self.shutdown_job=None
+        root.title(APP); root.geometry("1000x780"); root.minsize(890,740); root.configure(bg=BG)
+        root.protocol("WM_DELETE_WINDOW",self.close)
         root.report_callback_exception=self.callback_exception
         try: root.iconbitmap(str(ROOT/"assets"/"streamvar.ico"))
         except tk.TclError: pass
-        style=ttk.Style(root); style.theme_use("clam")
-        style.configure("TEntry",fieldbackground=PANEL,foreground=FG,insertcolor=FG,padding=7)
-        style.configure("TCombobox",fieldbackground=PANEL,foreground=FG,background=PANEL,
-                        arrowcolor=FG,padding=7)
-        style.map("TCombobox",fieldbackground=[("readonly",PANEL)],foreground=[("readonly",FG)])
-        root.option_add("*TCombobox*Listbox.background",PANEL)
-        root.option_add("*TCombobox*Listbox.foreground",FG)
-        root.option_add("*TCombobox*Listbox.selectBackground","#493445")
-        root.option_add("*TCombobox*Listbox.selectForeground",FG)
-        style.configure("TCheckbutton",background=BG,foreground=FG)
-        style.configure("Horizontal.TScale",background=BG,troughcolor=PANEL)
+        apply_style(self)
+        ttk.Style(root).configure("Horizontal.TScale",background=PANEL,troughcolor=HOVER)
         self.port=tk.StringVar(value="4455"); self.password=tk.StringVar()
         self.volume=tk.IntVar(value=65); self.mute=tk.BooleanVar(value=True)
         self.hw_decode=tk.BooleanVar(value=load_hw_decode())
@@ -43,77 +36,94 @@ class App:
         self.theme_key=load_theme()
         self.theme_choice=tk.StringVar(value=get_theme(self.theme_key).label)
         self.theme_description=tk.StringVar()
-        pad=tk.Frame(root,bg=BG); pad.pack(fill="both",expand=True,padx=22,pady=14)
-        top=tk.Frame(pad,bg=BG); top.pack(fill="x")
-        try:
-            self.brand_image=tk.PhotoImage(file=str(ROOT/"assets"/"streamvar_logo.png"))
-            tk.Label(top,image=self.brand_image,bg=BG,bd=0).pack(side="left")
-        except tk.TclError:
-            tk.Label(top,text="VAR",font=("Segoe UI",30,"bold italic"),bg=RED,fg=FG,padx=12).pack(side="left")
-        tk.Label(top,text="  "+APP.upper(),font=("Segoe UI",18,"bold"),bg=BG,fg=FG).pack(side="left")
-        tk.Label(pad,text="OBS WebSocket • локальное управление",bg=BG,fg=MUTED,font=("Segoe UI",10)).pack(anchor="w",pady=(6,10))
-        theme_card=tk.Frame(pad,bg=PANEL,padx=12,pady=10); theme_card.pack(fill="x",pady=(0,8))
-        theme_left=tk.Frame(theme_card,bg=PANEL); theme_left.pack(side="left",expand=True,fill="both",padx=(0,12))
-        tk.Label(theme_left,text="ОФОРМЛЕНИЕ VAR",bg=PANEL,fg=MUTED,font=("Segoe UI",10,"bold")).pack(anchor="w",pady=(2,7))
-        self.theme_menu=ttk.Combobox(theme_left,textvariable=self.theme_choice,
-                                     values=[t.label for t in THEMES.values()],state="readonly",font=("Segoe UI",11))
-        self.theme_menu.pack(fill="x",anchor="w")
-        self.theme_menu.bind("<<ComboboxSelected>>",self.select_theme)
-        tk.Label(theme_left,textvariable=self.theme_description,bg=PANEL,fg=MUTED,font=("Segoe UI",10),
-                 wraplength=325,justify="left").pack(anchor="w",fill="x",pady=(12,0))
-        self.preview=tk.Label(theme_card,bg="#111217",bd=0,highlightthickness=0)
-        self.preview.pack(side="right",anchor="center")
-        self.preview_image=None
+        outer=ttk.Frame(root,padding=(18,12,18,14)); outer.pack(fill="both",expand=True)
+        top=ttk.Frame(outer);top.pack(fill="x",pady=(0,12))
+        ttk.Label(top,text="StreamVAR",style="Brand.TLabel").pack(side="left")
+        ttk.Label(top,text="4hemuz4",style="Author.TLabel").pack(side="right")
+        ttk.Separator(outer).pack(fill="x",pady=(0,12))
+        shell=ttk.Frame(outer);shell.pack(fill="both",expand=True)
+        side=ttk.Frame(shell,style="SideCard.TFrame",padding=12);side.pack(side="left",fill="y",padx=(0,14))
+        self.pages={};self.nav={};self.active_page=None
+        main=ttk.Frame(shell);main.pack(side="left",fill="both",expand=True)
+        self.page_title=tk.StringVar()
+        ttk.Label(main,textvariable=self.page_title,style="PageTitle.TLabel").pack(anchor="w",pady=(0,12))
+        container=ttk.Frame(main);container.pack(fill="both",expand=True)
+        for key,label in (("live","Эфир"),("theme","Оформление"),("settings","Настройки")):
+            page=ttk.Frame(container);self.pages[key]=page
+            button=ttk.Button(side,text=label,style="Nav.TButton",command=lambda k=key:self.show_page(k),width=17)
+            button.pack(fill="x",pady=3);self.nav[key]=button
+        ttk.Label(side,text=updater.local_version(),style="SidebarMuted.TLabel").pack(side="bottom",anchor="w")
+        def card(page,title):
+            f=ttk.Frame(page,style="Card.TFrame",padding=16);f.pack(fill="x",pady=(0,12))
+            ttk.Label(f,text=title,style="Section.TLabel").pack(anchor="w",pady=(0,10));return f
+        live=self.pages["live"]
+        replay=card(live,"Повтор эфира")
+        ttk.Label(replay,textvariable=self.state,style="User.TLabel").pack(anchor="w",pady=(0,12))
+        self.play_button=self.button(replay,"Показать повтор · F8",lambda:self.launch("play"),red=True)
+        self.play_button.pack(fill="x",pady=(0,8))
+        row=ttk.Frame(replay,style="Panel.TFrame");row.pack(fill="x")
+        self.test_button=self.button(row,"Тест заставки",lambda:self.launch("test"))
+        self.test_button.pack(side="left",fill="x",expand=True,padx=(0,5))
+        self.cancel_button=self.button(row,"Отмена · F9",self.cancel)
+        self.cancel_button.pack(side="left",fill="x",expand=True,padx=(5,0))
+        conn=card(live,"Подключение OBS")
+        fields=ttk.Frame(conn,style="Panel.TFrame");fields.pack(fill="x")
+        self.label(fields,"Порт").grid(row=0,column=0,sticky="w");self.label(fields,"Пароль WebSocket").grid(row=0,column=1,sticky="w",padx=10)
+        ttk.Entry(fields,textvariable=self.port,width=8).grid(row=1,column=0,sticky="ew",pady=8)
+        ttk.Entry(fields,textvariable=self.password,show="•").grid(row=1,column=1,sticky="ew",padx=10,pady=8)
+        fields.columnconfigure(1,weight=1)
+        self.connect_button=self.button(fields,"Проверить связь",lambda:self.launch("connect"))
+        self.connect_button.grid(row=1,column=2)
+        self.setup_button=self.button(conn,"Настроить сцену VAR",lambda:self.launch("setup"))
+        self.setup_button.pack(fill="x")
+        theme_card=card(self.pages["theme"],"Тема повтора")
+        theme_row=ttk.Frame(theme_card,style="Panel.TFrame");theme_row.pack(fill="x")
+        self.preview=tk.Label(theme_row,bg=PANEL,bd=0,highlightthickness=0)
+        self.preview.pack(side="left",anchor="n",padx=(0,14));self.preview_image=None
+        theme_controls=ttk.Frame(theme_row,style="Panel.TFrame");theme_controls.pack(side="left",fill="both",expand=True)
+        self.theme_menu=ttk.Combobox(theme_controls,textvariable=self.theme_choice,values=[t.label for t in THEMES.values()],state="readonly",width=22)
+        self.theme_menu.pack(fill="x",pady=(0,10));self.theme_menu.bind("<<ComboboxSelected>>",self.select_theme)
+        ttk.Label(theme_controls,textvariable=self.theme_description,style="PanelMuted.TLabel",wraplength=275,justify="left").pack(anchor="w",fill="x")
         if not self.hidden: self.update_preview()
         else: self.theme_description.set(get_theme(self.theme_key).description)
-        conn=tk.Frame(pad,bg=BG); conn.pack(fill="x")
-        self.label(conn,"Порт").grid(row=0,column=0,sticky="w"); self.label(conn,"Пароль WebSocket").grid(row=0,column=1,sticky="w",padx=12)
-        ttk.Entry(conn,textvariable=self.port,width=9).grid(row=1,column=0,sticky="ew",pady=4)
-        ttk.Entry(conn,textvariable=self.password,show="•").grid(row=1,column=1,sticky="ew",padx=12,pady=4)
-        conn.columnconfigure(1,weight=1)
-        self.connect_button=self.button(conn,"Проверить связь",lambda:self.launch("connect"))
-        self.connect_button.grid(row=1,column=2)
-        tk.Label(pad,textvariable=self.state,bg=BG,fg="#75d9a1",font=("Segoe UI",10)).pack(anchor="w",pady=(4,8))
-        row=tk.Frame(pad,bg=BG); row.pack(fill="x")
-        self.setup_button=self.button(row,"1. Настроить сцену",lambda:self.launch("setup"))
-        self.setup_button.pack(side="left",expand=True,fill="x",padx=(0,5))
-        self.test_button=self.button(row,"2. Тест заставки",lambda:self.launch("test"))
-        self.test_button.pack(side="left",expand=True,fill="x",padx=(5,0))
-        volrow=tk.Frame(pad,bg=BG); volrow.pack(fill="x",pady=(12,0))
-        self.label(volrow,"Звук заставки").pack(side="left")
-        tk.Scale(volrow,variable=self.volume,from_=0,to=100,orient="horizontal",bg=BG,fg=FG,
-                 highlightthickness=0,troughcolor=PANEL,activebackground=RED,length=220).pack(side="left",fill="x",expand=True,padx=12)
-        options=tk.Frame(pad,bg=BG); options.pack(fill="x",pady=(0,8))
-        ttk.Checkbutton(options,text="Приглушать глобальный микрофон и звук ПК",variable=self.mute).pack(side="left")
-        ttk.Checkbutton(options,text="Декодирование на GPU",variable=self.hw_decode,
-                        command=self.toggle_hw_decode).pack(side="right")
-        row2=tk.Frame(pad,bg=BG); row2.pack(fill="x")
-        self.play_button=self.button(row2,"ПОВТОР 30 СЕК.  ·  F8",lambda:self.launch("play"),red=True)
-        self.play_button.pack(side="left",fill="x",expand=True,padx=(0,5))
-        self.cancel_button=self.button(row2,"ОТМЕНА  ·  F9",self.cancel)
-        self.cancel_button.pack(side="left",fill="x",expand=True,padx=(5,0))
-        tk.Label(pad,textvariable=self.action,bg=PANEL,fg=FG,anchor="w",justify="left",
-                 wraplength=670,font=("Segoe UI",11),padx=12,pady=13).pack(fill="x",pady=12)
-        self.hotstatus=tk.StringVar(value="")
-        tk.Label(pad,textvariable=self.hotstatus,bg=BG,fg=MUTED,font=("Segoe UI",9),wraplength=680).pack(anchor="w")
-        windows_row=tk.Frame(pad,bg=BG); windows_row.pack(fill="x",pady=(8,0))
-        self.startup_button=self.button(windows_row,"Автозапуск Windows",self.toggle_startup)
-        self.startup_button.pack(side="left",expand=True,fill="x",padx=(0,5))
-        self.shortcut_button=self.button(windows_row,"Создать ярлык на рабочем столе",self.create_shortcut)
-        self.shortcut_button.pack(side="left",expand=True,fill="x",padx=(5,0))
+        media=card(self.pages["theme"],"Звук и воспроизведение")
+        self.label(media,"Громкость заставки").pack(anchor="w")
+        tk.Scale(media,variable=self.volume,from_=0,to=100,orient="horizontal",bg=PANEL,fg=FG,highlightthickness=0,troughcolor=HOVER,activebackground=ACC,length=220).pack(fill="x",pady=4)
+        ttk.Checkbutton(media,text="Приглушать глобальный микрофон и звук ПК",variable=self.mute,style="Panel.TCheckbutton").pack(anchor="w")
+        ttk.Checkbutton(media,text="Декодирование на GPU",variable=self.hw_decode,command=self.toggle_hw_decode,style="Panel.TCheckbutton").pack(anchor="w")
+        system=card(self.pages["settings"],"Windows")
+        self.startup_button=self.button(system,"Автозапуск Windows",self.toggle_startup);self.startup_button.pack(fill="x",pady=(0,8))
+        self.shortcut_button=self.button(system,"Создать ярлык на рабочем столе",self.create_shortcut);self.shortcut_button.pack(fill="x")
         self.refresh_startup()
         if sys.platform!="win32":
-            self.startup_button.config(state="disabled"); self.shortcut_button.config(state="disabled")
-        footer=tk.Frame(pad,bg=BG); footer.pack(fill="x",pady=(5,0))
-        self.tray_hint=tk.StringVar(value="Подключаю системный трей…")
-        tk.Label(footer,textvariable=self.tray_hint,bg=BG,fg=MUTED,font=("Segoe UI",9),wraplength=320,justify="left").pack(side="left",anchor="w")
-        self.button(footer,"Выход",self.close).pack(side="right")
-        self.update_button=self.button(footer,"Обновления",self.check_update)
-        self.update_button.pack(side="right",padx=(8,8))
+            self.startup_button.config(state="disabled");self.shortcut_button.config(state="disabled")
+        updates=card(self.pages["settings"],"Обновления")
+        self.update_button=self.button(updates,"Проверить обновления",self.check_update);self.update_button.pack(fill="x")
+        self.hotstatus=tk.StringVar(value="")
+        ttk.Label(system,textvariable=self.hotstatus,style="PanelMuted.TLabel",wraplength=530).pack(anchor="w",pady=(8,0))
+        footer=ttk.Frame(main,style="Card.TFrame",padding=14);footer.pack(side="bottom",fill="x",pady=(8,0),before=container)
+        self.status_label=ttk.Label(footer,textvariable=self.action,style="Panel.TLabel",wraplength=560,justify="left")
+        self.status_label.pack(fill="x")
+        footer.bind("<Configure>",lambda e:self.status_label.configure(wraplength=max(200,e.width-28)))
+        self.tray_hint=tk.StringVar(value="Крестик полностью завершает работу.")
+        ttk.Label(footer,textvariable=self.tray_hint,style="PanelMuted.TLabel",wraplength=520).pack(anchor="w",pady=(8,0))
+        controls=ttk.Frame(footer,style="Panel.TFrame");controls.pack(fill="x",pady=(8,0))
+        self.button(controls,"Выйти",self.close).pack(side="right")
+        self.button(controls,"Свернуть в трей",self.hide).pack(side="left")
+        self.show_page("live")
         self.tray=WindowsTray(self.events,ROOT/"assets"/"streamvar.ico")
         if self.hidden: root.withdraw()
         self.tray.start()
         root.after(ACTIVE_POLL_MS,self.poll)
+    def show_page(self,key):
+        if self.active_page==key: return
+        if self.active_page:
+            self.pages[self.active_page].pack_forget()
+            self.nav[self.active_page].configure(style="Nav.TButton")
+        self.pages[key].pack(fill="both",expand=True)
+        self.active_page=key;self.nav[key].configure(style="Selected.Nav.TButton")
+        self.page_title.set({"live":"Эфир","theme":"Оформление","settings":"Настройки"}[key])
+
     def toggle_hw_decode(self):
         enabled=self.hw_decode.get()
         saved=save_hw_decode(enabled)
@@ -124,8 +134,7 @@ class App:
         if sys.platform!="win32": return
         try:
             enabled=win.startup_enabled()
-            self.startup_button.config(text="Автозапуск: ВКЛ" if enabled else "Автозапуск: ВЫКЛ",
-                                       bg="#244638" if enabled else PANEL)
+            self.startup_button.config(text="Автозапуск: ВКЛ" if enabled else "Автозапуск: ВЫКЛ")
         except OSError:
             self.startup_button.config(text="Автозапуск Windows")
     def toggle_startup(self):
@@ -171,11 +180,9 @@ class App:
             self.preview_image=None
             self.preview.config(image="",text="Предпросмотр недоступен",fg=MUTED,width=30,pady=50)
     def label(self,parent,text):
-        return tk.Label(parent,text=text,bg=BG,fg=MUTED,font=("Segoe UI",10))
+        return ttk.Label(parent,text=text,style="PanelMuted.TLabel")
     def button(self,parent,text,command,red=False):
-        return tk.Button(parent,text=text,command=command,font=("Segoe UI",10,"bold"),bg=RED if red else PANEL,
-                         fg=FG,activebackground="#a70e20" if red else "#353941",activeforeground=FG,
-                         relief="flat",bd=0,padx=14,pady=11,cursor="hand2",disabledforeground="#737b87")
+        return ttk.Button(parent,text=text,command=command,style="Accent.TButton" if red else "TButton")
     def poll(self):
         if self.exiting: return
         instance=getattr(self,"instance",None)
@@ -185,30 +192,35 @@ class App:
             except queue.Empty: break
             if kind=="shortcut_done":
                 self.shortcut_pending=False
+                if self.close_pending and not self.worker and not self.update_busy: self.destroy(); return
                 self.shortcut_button.config(state="normal")
                 ok,detail=value
                 self.action.set("Ярлык StreamVAR создан: "+detail if ok else "Не удалось создать ярлык: "+detail)
             elif kind=="update_checked":
+                if self.close_pending: self.destroy(); return
                 if value is not None and messagebox.askyesno(APP,f"Доступна версия {value[2]}. Скачать и установить? Stream VAR перезапустится.",parent=self.root):
                     self.download_update(value)
                 else:
                     self.update_busy=False; self.set_controls(True)
                     self.action.set("Установлена последняя версия: "+updater.local_version() if value is None else "Обновление отложено.")
             elif kind=="update_downloaded":
+                if self.close_pending: shutil.rmtree(value,ignore_errors=True); self.destroy(); return
                 try:
                     updater.start_helper(ROOT,value)
                 except Exception as e:
                     shutil.rmtree(value,ignore_errors=True); self.finish_update_error(str(e))
                 else:
                     self.destroy(); return
-            elif kind=="update_error": self.finish_update_error(value)
+            elif kind=="update_error":
+                if self.close_pending: self.destroy(); return
+                self.finish_update_error(value)
             elif kind=="hotkey":
                 if value==1: self.launch("play")
                 elif value==2: self.cancel()
             elif kind=="hotstatus": self.hotstatus.set(value)
             elif kind=="trayready":
                 self.tray_ready=bool(value)
-                self.tray_hint.set("Крестик — свернуть в трей." if self.tray_ready else "Трей недоступен. Крестик — свернуть на панель задач.")
+                self.tray_hint.set("Крестик — выход. Трей — только по отдельной кнопке." if self.tray_ready else "Крестик — выход. Трей недоступен.")
                 if not self.tray_ready and self.hidden: self.show()
             elif kind=="trayopen": self.show()
             elif kind=="trayexit":
@@ -270,14 +282,18 @@ class App:
         if self.worker or self.close_pending or self.update_busy or self.shortcut_pending: return
         self.update_busy=True; self.set_controls(False)
         self.action.set("Проверяю обновления на GitHub…")
-        self.update_task(updater.check,"update_checked")
+        self.update_task(lambda:updater.check(stop=self.update_stop),"update_checked")
     def download_update(self,update):
         self.update_busy=True; self.set_controls(False)
         self.action.set("Скачиваю и проверяю файлы обновления…")
-        self.update_task(lambda:updater.download(update),"update_downloaded")
+        self.update_task(lambda:updater.download(update,stop=self.update_stop),"update_downloaded")
     def update_task(self,func,event):
         def work():
-            try: self.events.put((event,func()))
+            try:
+                result=func()
+                if self.update_stop.is_set() and event=="update_downloaded":
+                    shutil.rmtree(result,ignore_errors=True); self.events.put(("update_error","Отменено"))
+                else: self.events.put((event,result))
             except Exception as e:
                 logging.exception("Update failed")
                 self.events.put(("update_error",str(e) or type(e).__name__))
@@ -289,7 +305,7 @@ class App:
         if self.worker: self.stop.set(); self.action.set("Отменяю…")
         else: self.action.set("Сейчас VAR не запущен.")
     def hide(self):
-        # The close button must NOT cancel playback or stop the hotkey thread.
+        # Explicit minimize-to-tray is distinct from closing the application.
         if self.close_pending: return
         if self.tray_ready:
             self.hidden=True
@@ -309,18 +325,23 @@ class App:
         try: self.root.focus_force()
         except tk.TclError: pass
     def close(self):
-        # Explicit Exit waits for Controller.finally to restore the OBS scene/audio.
-        if self.close_pending: return
-        if getattr(self,"update_busy",False):
-            self.show(); self.action.set("Дождись завершения проверки или загрузки обновления."); return
-        if self.worker:
+        # The window stays visible while OBS restores its original scene/audio.
+        if self.close_pending or self.exiting: return
+        if hasattr(self,"update_stop"): self.update_stop.set()
+        if self.worker or getattr(self,"update_busy",False) or getattr(self,"shortcut_pending",False):
             self.close_pending=True
-            self.show()
-            self.cancel()
+            self.show(); self.stop.set()
+            self.action.set("Завершаю работу… Возвращаю сцену и звук OBS, если был активен повтор.")
+            # OBS RPCs have their own timeouts. Avoid keeping a hidden copy
+            # indefinitely if the server is unresponsive.
+            self.shutdown_job=self.root.after(75000 if self.worker else 20000,self.destroy)
         else: self.destroy()
+
     def destroy(self):
         if self.exiting: return
         self.exiting=True
+        if hasattr(self,"update_stop"): self.update_stop.set()
+        self.stop.set()
         self.tray.stop()
         self.root.destroy()
     def callback_exception(self,exc,value,tb):

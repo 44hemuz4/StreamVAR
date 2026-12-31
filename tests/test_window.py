@@ -15,6 +15,17 @@ class Lifecycle(unittest.TestCase):
         a.connect_button=Dummy(); a.setup_button=Dummy(); a.test_button=Dummy(); a.play_button=Dummy()
         a.cooldown=0; a.theme_menu=Dummy()
         return a
+    def test_close_button_requests_exit_not_hide(self):
+        a=self.make();a.worker=object();a.close()
+        self.assertTrue(a.close_pending);self.assertTrue(a.stop.is_set())
+        self.assertFalse(a.hidden);self.assertFalse(a.exiting)
+        a.events.put(("done",False));a.poll()
+        self.assertTrue(a.exiting)
+    def test_close_cancels_update(self):
+        a=self.make();a.update_busy=True;a.update_stop=threading.Event()
+        a.close();self.assertTrue(a.update_stop.is_set())
+        a.events.put(("update_error","Отменено"));a.poll()
+        self.assertTrue(a.exiting)
     def test_close_button_hides_without_cancel(self):
         a=self.make(); a.worker=object(); a.hide()
         self.assertTrue(a.hidden); self.assertFalse(a.stop.is_set())
