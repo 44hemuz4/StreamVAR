@@ -12,16 +12,15 @@ class LayoutTest(unittest.TestCase):
             app=App(root)
             try:
                 root.geometry("%dx%d"%root.minsize());root.update_idletasks()
-                for key in app.pages:
+                original=set(root.tk.call("image","names"))
+                assets=len(app.theme_assets.cache)
+                for image in app._ui_images+list(app.theme_assets.cache.values()):
+                    self.assertLessEqual(max(image.width(),image.height()),96)
+                for key in tuple(app.pages)*4:
                     app.show_page(key);root.update_idletasks()
-                    if app.glass and root.winfo_viewable() and app.pages[key].winfo_ismapped():
-                        if app.glass.job is not None:
-                            root.after_cancel(app.glass.job);app.glass.job=None
-                        app.glass.render()
                     self.assertEqual(app.active_page,key)
-                    if app.glass and app.glass.scene_key is not None:
-                        self.assertTrue(any(name=="Card.TFrame" for name,_ in app.glass.scene_key[2]))
-                        self.assertLessEqual(len(app.glass.cache),4)
+                    self.assertEqual(len(app.theme_assets.cache),assets)
+                    self.assertEqual(set(root.tk.call("image","names")),original)
                     if root.winfo_viewable() and app.pages[key].winfo_ismapped():
                         page=app.pages[key]
                         self.assertGreaterEqual(page.winfo_height(),page.winfo_reqheight())
@@ -38,8 +37,6 @@ class LayoutTest(unittest.TestCase):
                 self.assertTrue(str(app.nav["settings"].cget("style")).endswith("Selected.Nav.TButton"))
                 app.close()
                 self.assertTrue(app.exiting)
-                if app.glass:
-                    self.assertTrue(app.glass.closed)
-                    self.assertIsNone(app.glass.job)
+                self.assertIsNone(app.poll_job)
             finally:
                 if not app.exiting: app.destroy()

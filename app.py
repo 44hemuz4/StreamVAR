@@ -1,5 +1,5 @@
 """Small Windows GUI for Stream VAR. All OBS RPC runs off the GUI thread."""
-import queue, threading, time, sys, logging, traceback, shutil, os, subprocess
+import queue, threading, time, sys, logging, traceback, shutil, os
 import updater
 from tools import windows_integration as win
 from pathlib import Path
@@ -9,10 +9,6 @@ from tkinter import ttk, messagebox
 from controller import Obs, Controller, Cancelled, setup
 from themes import THEMES, get_theme, load_theme, save_theme, load_hw_decode, save_hw_decode, load_ui_theme, save_ui_theme
 from tools.midnight import apply_style, style_volume, PALETTES
-try:
-    from tools.glass import GlassRenderer
-except ImportError:
-    GlassRenderer=None
 APP="Stream VAR "+updater.local_version()
 ROOT=Path(__file__).resolve().parent
 ACTIVE_POLL_MS=100; IDLE_TRAY_POLL_MS=250
@@ -25,7 +21,7 @@ class App:
         self.tray_ready=False; self.hidden=bool(start_in_tray and sys.platform=="win32")
         self.close_pending=False; self.exiting=False; self.update_busy=False; self.shortcut_pending=False
         self.update_stop=threading.Event(); self.shutdown_job=None;self.poll_job=None
-        self.glass=None;self.ui_theme=load_ui_theme()
+        self.ui_theme=load_ui_theme()
         self.palette=PALETTES[self.ui_theme]
         BG,PANEL,FG,HOVER=(self.palette[k] for k in ("BG","PANEL","TEXT","HOVER"))
         root.title(APP); root.geometry("1060x790"); root.minsize(960,740); root.configure(bg=BG)
@@ -116,17 +112,17 @@ class App:
         footer=ttk.Frame(main,style="Card.TFrame",padding=(26,16));footer.pack(side="bottom",fill="x",pady=(8,0),before=container)
         self.status_label=ttk.Label(footer,textvariable=self.action,style="Panel.TLabel",wraplength=560,justify="left")
         self.status_label.pack(fill="x")
-        footer.bind("<Configure>",lambda e:self.status_label.configure(wraplength=max(200,e.width-52)))
+        def adjust_status(event):
+            wrap=max(200,event.width-52)
+            if int(self.status_label.cget("wraplength"))!=wrap:
+                self.status_label.configure(wraplength=wrap)
+        footer.bind("<Configure>",adjust_status)
         self.tray_hint=tk.StringVar(value="Крестик полностью завершает работу.")
         ttk.Label(footer,textvariable=self.tray_hint,style="PanelMuted.TLabel",wraplength=520).pack(anchor="w",pady=(8,0))
         controls=ttk.Frame(footer,style="Panel.TFrame");controls.pack(fill="x",pady=(8,0))
         self.button(controls,"Выйти",self.close).pack(side="right")
         self.button(controls,"Свернуть в трей",self.hide).pack(side="left")
         self.show_page("live")
-        if GlassRenderer:
-            self.glass=GlassRenderer(root,self.ui_theme,self.palette)
-        else:
-            self.action.set("Стеклянное оформление недоступно. Запусти START.bat для установки Pillow.")
         self.tray=WindowsTray(self.events,ROOT/"assets"/"streamvar.ico")
         if self.hidden: root.withdraw()
         self.tray.start()
@@ -139,10 +135,8 @@ class App:
         self.pages[key].pack(fill="both",expand=True)
         self.active_page=key;self._nav_style(self.nav[key],"Selected.Nav.TButton")
         self.page_title.set({"live":"Эфир","theme":"Оформление","settings":"Настройки"}[key])
-        if self.glass:self.glass.request(now=True)
     def _nav_style(self,button,style):
-        if self.glass:self.glass.select_tab_style(button,style)
-        else:button.configure(style=style)
+        button.configure(style=style)
     def change_ui_theme(self):
         if self.close_pending or self.exiting or self.update_busy:return
         target="light" if self.ui_theme=="dark" else "dark"
@@ -349,7 +343,6 @@ class App:
         if hasattr(self,"preview") and getattr(self,"preview_image",None) is None:
             self.update_preview()
         self.root.deiconify()
-        if getattr(self,"glass",None):self.glass.request(now=True)
         self.root.lift()
         try: self.root.focus_force()
         except tk.TclError: pass
@@ -377,7 +370,6 @@ class App:
                 try:self.root.after_cancel(job)
                 except (tk.TclError,AttributeError):pass
                 setattr(self,key,None)
-        if getattr(self,"glass",None):self.glass.close()
         self.tray.stop()
         self.root.destroy()
     def callback_exception(self,exc,value,tb):
@@ -386,15 +378,6 @@ class App:
 
 
 if __name__=="__main__":
-    # The previous updater restarts the old interpreter directly. Re-enter the
-    # supported launcher once so Pillow is installed in the app-local venv.
-    if sys.platform=="win32" and GlassRenderer is None and "--no-glass" not in sys.argv:
-        try:
-            subprocess.Popen(["wscript.exe","//nologo",str(ROOT/"START.vbs")]+(["--tray"] if "--tray" in sys.argv else []),
-                             cwd=str(ROOT),creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
-            raise SystemExit(0)
-        except OSError:
-            pass
     try:
         logging.basicConfig(filename=ROOT/"streamvar.log",level=logging.INFO,
                             format="%(asctime)s %(levelname)s %(message)s",encoding="utf-8")

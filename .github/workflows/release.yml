@@ -28,8 +28,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Install glass renderer dependency
-        run: python -m pip install Pillow==11.3.0
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
       - name: Validate release manifest
