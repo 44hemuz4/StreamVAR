@@ -9,6 +9,7 @@ from tkinter import ttk, messagebox
 from controller import Obs, Controller, Cancelled, setup
 from themes import THEMES, get_theme, load_theme, save_theme, load_hw_decode, save_hw_decode, load_ui_theme, save_ui_theme
 from tools.midnight import apply_style, style_volume, PALETTES
+from tools.page_transition import PageTransition
 APP="Stream VAR "+updater.local_version()
 ROOT=Path(__file__).resolve().parent
 ACTIVE_POLL_MS=100; IDLE_TRAY_POLL_MS=250; IDLE_WINDOW_POLL_MS=160
@@ -49,6 +50,7 @@ class App:
         self.theme_button.pack(side="right")
         ttk.Label(top,text="StreamVAR",style="Brand.TLabel").pack(side="right",padx=18)
         self.pages={};self.nav={};self.active_page=None
+        self.page_transition=PageTransition(root)
         main=ttk.Frame(outer);main.pack(fill="both",expand=True)
         self.page_title=tk.StringVar()
         ttk.Label(main,textvariable=self.page_title,style="PageTitle.TLabel").pack(anchor="w",pady=(0,14))
@@ -129,15 +131,19 @@ class App:
         self.poll_job=root.after(ACTIVE_POLL_MS,self.poll)
     def show_page(self,key):
         if self.active_page==key: return
-        if self.active_page:
-            if self.active_page=="theme": self.release_preview()
-            self.pages[self.active_page].pack_forget()
-            self._nav_style(self.nav[self.active_page],"Nav.TButton")
-        self.pages[key].pack(fill="both",expand=True)
+        previous=self.active_page
+        self.page_transition.finish()
+        # Prepare the destination while it is still unmapped; the thumbnail
+        # and all controls appear together in the first frame.
+        if key=="theme" and not self.hidden and self.preview_image is None:
+            self.update_preview()
+        if previous:
+            self.pages[previous].place_forget()
+            if previous=="theme": self.release_preview()
+            self._nav_style(self.nav[previous],"Nav.TButton")
         self.active_page=key;self._nav_style(self.nav[key],"Selected.Nav.TButton")
         self.page_title.set({"live":"Эфир","theme":"Оформление","settings":"Настройки"}[key])
-        if key=="theme" and not self.hidden:
-            self.root.after_idle(self.load_visible_preview)
+        self.page_transition.show(self.pages[key],animate=previous is not None and not self.hidden)
     def _nav_style(self,button,style):
         button.configure(style=style)
     def change_ui_theme(self):
@@ -343,6 +349,7 @@ class App:
     def hide(self):
         # Explicit minimize-to-tray is distinct from closing the application.
         if self.close_pending: return
+        if hasattr(self,"page_transition"): self.page_transition.finish()
         if self.tray_ready:
             self.hidden=True
             self.root.withdraw()
@@ -374,6 +381,7 @@ class App:
     def destroy(self):
         if self.exiting: return
         self.exiting=True
+        if hasattr(self,"page_transition"): self.page_transition.finish()
         if hasattr(self,"update_stop"): self.update_stop.set()
         self.stop.set()
         for key in ("poll_job","shutdown_job"):
