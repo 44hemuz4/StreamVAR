@@ -1,10 +1,18 @@
-"""Shared native Midnight Ember controls; no additional dependencies."""
+"""Native Midnight Glass fallback and control styles, shared with ChatLovec."""
 import struct,zlib,tkinter as tk
 from tkinter import ttk,font as tkfont
-BG='#151E23'; PANEL='#243237'; SIDEBAR='#1B282D'; FIELD='#18252A'
-TEXT='#EFF3F2'; MUTED='#B2C2C5'; ACC='#ED806D'; MINT='#61C3B0'; SAND='#E4BB80'
-HOVER='#35484D'; SELECTED='#344B4C'; DISABLED='#91A3A6'; DARK_TEXT='#151E23'
-DIVIDER='#35464C'
+PALETTES={
+    'dark': dict(BG='#203C75',PANEL='#294779',SIDEBAR='#203C75',FIELD='#162C50',
+                 TEXT='#F6F9FF',MUTED='#CFDEF2',ACC='#DFEBFC',MINT='#86D9B6',SAND='#F2CD95',
+                 HOVER='#2A3B55',SELECTED='#344B6C',DISABLED='#92A4BE',DARK_TEXT='#142440',
+                 DIVIDER='#354761',EDGE='#526783',FOCUS='#91BAF8',ACC_HOVER='#D6E6FF',ACC_DOWN='#9DBEEC'),
+    'light': dict(BG='#CBD9EB',PANEL='#E8F0FA',SIDEBAR='#CBD9EB',FIELD='#DFE8F4',
+                  TEXT='#182D49',MUTED='#4B617D',ACC='#234A83',MINT='#216F57',SAND='#88571E',
+                  HOVER='#D8E6F7',SELECTED='#C9DCF3',DISABLED='#667A92',DARK_TEXT='#FFFFFF',
+                  DIVIDER='#C9D8EA',EDGE='#FFFFFF',FOCUS='#3167A6',ACC_HOVER='#315D9C',ACC_DOWN='#193A6B'),
+}
+globals().update(PALETTES['dark'])
+
 def _rgb(color):
     return tuple(int(color[i:i+2],16) for i in (1,3,5))
 
@@ -21,12 +29,12 @@ def _png_image(root,width,height,pixel):
     data+=chunk(b'IDAT',zlib.compress(b''.join(rows)))+chunk(b'IEND',b'')
     return tk.PhotoImage(master=root,data=data,format='png')
 
-def rounded_image(root,color,radius,outline=None,matte=BG):
+def rounded_image(root,color,radius,outline=None,matte=None,glass=False):
     """Nine-slice source with antialiased corners and optional focus outline."""
     size=radius*2+5
     main=_rgb(color)
     edge=_rgb(outline) if outline else main
-    background=_rgb(matte)
+    background=_rgb(matte or BG)
     def pixel(x,y):
         dx=max(radius-x-.5,0,x+.5-(size-radius))
         dy=max(radius-y-.5,0,y+.5-(size-radius))
@@ -34,11 +42,26 @@ def rounded_image(root,color,radius,outline=None,matte=BG):
         alpha=round(255*max(0,min(1,radius+.5-distance)))
         border=outline and (distance>radius-1.6 or min(x,y,size-x-1,size-y-1)<1)
         fill=edge if border else main
+        if glass and not outline:
+            # Static glass rim: brighter above, diffuse inner sheen, darker
+            # below. All child widgets sit on the exactly flat middle.
+            inset=min(x+.5,y+.5,size-x-.5,size-y-.5,radius-distance)
+            if inset<7:
+                upper=max(0,min(1,(radius+2-y)/max(1,radius)))
+                rim=_rgb(EDGE)
+                fine=(.85+.15*upper)*max(0,min(1,(1.4-inset)/.9))
+                diffuse=(.13+.14*upper)*max(0,1-inset/7)**2
+                strength=max(fine,diffuse)
+                fill=tuple(round(c+(h-c)*strength) for c,h in zip(main,rim))
+            if y>=size-7 and inset>=1.4:
+                shade=.12*max(0,(7-(size-y))/7)
+                fill=tuple(round(c+(h-c)*shade) for c,h in zip(fill,background))
         return (*(round((c*alpha+b*(255-alpha))/255) for c,b in zip(fill,background)),255)
     return _png_image(root,size,size,pixel)
 
 
-def apply_style(self):
+def apply_style(self,theme="dark"):
+    globals().update(PALETTES.get(theme,PALETTES["dark"]))
     s=ttk.Style(self.root)
     s.theme_use('clam')
     s.configure('.',background=BG,foreground=TEXT,font=('Segoe UI',10))
@@ -47,12 +70,12 @@ def apply_style(self):
     # DPI-scaled radius; the images are built once and stretched only in
     # their flat centers. Native ttk controls retain keyboard/focus behavior.
     scale=max(1.0,float(self.root.tk.call('tk','scaling'))/(4/3))
-    card_r=max(10,round(13*scale)); control_r=max(7,round(9*scale))
+    card_r=max(18,round(24*scale)); control_r=max(10,round(14*scale))
     def element(name,color,radius,states=(),matte=BG):
-        normal=rounded_image(self.root,color,radius,matte=matte);self._ui_images.append(normal)
+        normal=rounded_image(self.root,color,radius,matte=matte,glass=color!=matte);self._ui_images.append(normal)
         variants=[]
         for spec,fill,outline in states:
-            img=rounded_image(self.root,fill,radius,outline,matte);self._ui_images.append(img)
+            img=rounded_image(self.root,fill,radius,outline,matte,glass=True);self._ui_images.append(img)
             variants.append((*spec,img))
         s.element_create(name,'image',normal,*variants,border=radius,padding=0,sticky='nsew')
         return name
@@ -73,19 +96,19 @@ def apply_style(self):
         ('FieldMuted.TLabel',FIELD,MUTED),('Sidebar.TLabel',SIDEBAR,TEXT),
         ('SidebarMuted.TLabel',SIDEBAR,MUTED)):
         s.configure(name,background=bg,foreground=fg)
-    s.configure('PageTitle.TLabel',background=BG,foreground=TEXT,font=('Segoe UI',19,'bold'))
-    s.configure('Section.TLabel',background=PANEL,foreground=TEXT,font=('Segoe UI',13,'bold'))
-    s.configure('Brand.TLabel',background=BG,foreground=ACC,font=('Segoe UI',14,'bold'))
+    s.configure('PageTitle.TLabel',background=BG,foreground=TEXT,font=('Segoe UI',26))
+    s.configure('Section.TLabel',background=PANEL,foreground=TEXT,font=('Segoe UI',14))
+    s.configure('Brand.TLabel',background=BG,foreground=TEXT,font=('Segoe UI',15))
     s.configure('Author.TLabel',background=BG,foreground=MUTED,font=('Segoe UI',10))
-    s.configure('User.TLabel',background=PANEL,foreground=MINT,font=('Segoe UI',11,'bold'))
+    s.configure('User.TLabel',background=PANEL,foreground=MINT,font=('Segoe UI',11))
     s.configure('TSeparator',background=DIVIDER)
 
     def button(style,parent,normal,fg,hover,pressed,padding=(11,8),font=('Segoe UI',10),anchor='center'):
         name=element(style+'.surface',normal,control_r,(
             (('disabled',),FIELD,None),
-            (('pressed',),pressed,MINT),
-            (('focus','active'),hover,MINT),
-            (('focus',),normal,MINT),
+            (('pressed',),pressed,FOCUS),
+            (('focus','active'),hover,FOCUS),
+            (('focus',),normal,FOCUS),
             (('active',),hover,None),
         ),matte=parent)
         s.layout(style,[(name,{'sticky':'nsew','children':[
@@ -94,13 +117,14 @@ def apply_style(self):
         s.configure(style,background=parent,foreground=fg,padding=padding,font=font,anchor=anchor)
         s.map(style,foreground=[('disabled',DISABLED)],background=[('disabled',parent),('active',parent),('pressed',parent),('focus',parent)])
     button('TButton',PANEL,HOVER,TEXT,SELECTED,SELECTED)
-    button('Accent.TButton',PANEL,ACC,DARK_TEXT,'#F39886','#D86D5C',padding=(12,9),font=('Segoe UI',11,'bold'))
-    button('PageAccent.TButton',BG,ACC,DARK_TEXT,'#F39886','#D86D5C',padding=(12,9),font=('Segoe UI',11,'bold'))
-    button('Nav.TButton',SIDEBAR,SIDEBAR,MUTED,HOVER,SELECTED,padding=(11,10),font=('Segoe UI',11),anchor='w')
-    button('Selected.Nav.TButton',SIDEBAR,SELECTED,MINT,HOVER,SELECTED,padding=(11,10),font=('Segoe UI',11),anchor='w')
+    button('Accent.TButton',PANEL,ACC,DARK_TEXT,ACC_HOVER,ACC_DOWN,padding=(12,9),font=('Segoe UI',11))
+    button('PageAccent.TButton',BG,ACC,DARK_TEXT,ACC_HOVER,ACC_DOWN,padding=(12,9),font=('Segoe UI',11))
+    button('Nav.TButton',SIDEBAR,SIDEBAR,MUTED,HOVER,SELECTED,padding=(15,10),font=('Segoe UI',11))
+    button('Selected.Nav.TButton',SIDEBAR,SELECTED,TEXT,HOVER,SELECTED,padding=(15,10),font=('Segoe UI',11))
+    button('Theme.TButton',BG,SIDEBAR,TEXT,HOVER,SELECTED,padding=(12,8))
 
     name=element('Round.Entry.field',FIELD,control_r,(
-        (('focus',),FIELD,MINT),),matte=PANEL)
+        (('focus',),FIELD,FOCUS),),matte=PANEL)
     s.layout('TEntry',[(name,{'sticky':'nsew','children':[
         ('Entry.padding',{'sticky':'nsew','children':[('Entry.textarea',{'sticky':'nsew'})]})
     ]})])
@@ -119,7 +143,7 @@ def apply_style(self):
     self._ui_images.append(arrow)
     s.element_create('Round.Combobox.downarrow','image',arrow,sticky='')
     name=element('Round.Combobox.field',FIELD,control_r,(
-        (('focus',),FIELD,MINT),),matte=PANEL)
+        (('focus',),FIELD,FOCUS),),matte=PANEL)
     s.layout('TCombobox',[(name,{'sticky':'nsew','children':[
         ('Round.Combobox.downarrow',{'side':'right','sticky':'ns'}),
         ('Combobox.padding',{'sticky':'nsew','children':[('Combobox.textarea',{'sticky':'nsew'})]})
@@ -130,25 +154,27 @@ def apply_style(self):
           selectbackground=[('readonly',FIELD)],selectforeground=[('readonly',TEXT)])
     check_r=max(3,round(4*scale)); check_size=check_r*2+9
     def checkbox(selected):
-        fill=_rgb(MINT if selected else FIELD);background=_rgb(PANEL);mark=_rgb(DARK_TEXT)
+        fill=_rgb(ACC if selected else FIELD);background=_rgb(PANEL);mark=_rgb(DARK_TEXT)
         def distance(x,y,ax,ay,bx,by):
             vx,vy=bx-ax,by-ay
             t=max(0,min(1,((x-ax)*vx+(y-ay)*vy)/(vx*vx+vy*vy)))
             return ((x-ax-t*vx)**2+(y-ay-t*vy)**2)**.5
         def pixel(x,y):
             # Leave a consistent gap between the indicator and its label.
-            if x>=check_size: return (*background,255)
+            if x>=check_size: return (0,0,0,0)
             # Small rounded checkbox with a conventional check mark.
             dx=max(check_r-x-.5,0,x+.5-(check_size-check_r))
             dy=max(check_r-y-.5,0,y+.5-(check_size-check_r))
             alpha=max(0,min(1,check_r+.5-(dx*dx+dy*dy)**.5))
             color=tuple(round(c*alpha+b*(1-alpha)) for c,b in zip(fill,background))
+            if not selected and alpha>.5 and min(x,y,check_size-x-1,check_size-y-1,check_r-(dx*dx+dy*dy)**.5)<1.2:
+                color=_rgb(FOCUS)
             if selected:
                 q=x/check_size*16;r=y/check_size*16
                 d=min(distance(q,r,4,8,7,11),distance(q,r,7,11,12,5))
                 opacity=max(0,min(1,1.3-d))
                 color=tuple(round(c*opacity+b*(1-opacity)) for c,b in zip(mark,color))
-            return (*color,255)
+            return (*color,round(255*alpha))
         return _png_image(self.root,check_size+round(6*scale),check_size,pixel)
     checked,unchecked=checkbox(True),checkbox(False)
     self._ui_images.extend((checked,unchecked))
@@ -164,8 +190,8 @@ def apply_style(self):
     s.map('Vertical.TScrollbar',background=[('disabled',FIELD),('active',SELECTED)],
           arrowcolor=[('disabled',MUTED)],lightcolor=[('disabled',FIELD)],
           darkcolor=[('disabled',FIELD)],troughcolor=[('disabled',FIELD)])
-    s.configure('Preview.Vertical.TScrollbar',background=HOVER,troughcolor=PANEL,bordercolor=PANEL,arrowcolor=MUTED,lightcolor=HOVER,darkcolor=HOVER,arrowsize=10)
-    s.map('Preview.Vertical.TScrollbar',background=[('disabled',PANEL)],arrowcolor=[('disabled',PANEL)],lightcolor=[('disabled',PANEL)],darkcolor=[('disabled',PANEL)])
+    s.configure('Preview.Vertical.TScrollbar',background=HOVER,troughcolor=FIELD,bordercolor=FIELD,arrowcolor=MUTED,lightcolor=HOVER,darkcolor=HOVER,arrowsize=10)
+    s.map('Preview.Vertical.TScrollbar',background=[('disabled',FIELD)],arrowcolor=[('disabled',FIELD)],lightcolor=[('disabled',FIELD)],darkcolor=[('disabled',FIELD)])
     self.root.option_add('*TCombobox*Listbox.background',FIELD)
     self.root.option_add('*TCombobox*Listbox.foreground',TEXT)
     self.root.option_add('*TCombobox*Listbox.selectBackground',SELECTED)

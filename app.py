@@ -1,5 +1,5 @@
 """Small Windows GUI for Stream VAR. All OBS RPC runs off the GUI thread."""
-import queue, threading, time, sys, logging, traceback, shutil, os
+import queue, threading, time, sys, logging, traceback, shutil, os, subprocess
 import updater
 from tools import windows_integration as win
 from pathlib import Path
@@ -7,12 +7,16 @@ from tray import WindowsTray
 import tkinter as tk
 from tkinter import ttk, messagebox
 from controller import Obs, Controller, Cancelled, setup
-from themes import THEMES, get_theme, load_theme, save_theme, load_hw_decode, save_hw_decode
-from tools.midnight import apply_style, BG, PANEL, SIDEBAR, ACC, TEXT as FG, MUTED, MINT, HOVER
+from themes import THEMES, get_theme, load_theme, save_theme, load_hw_decode, save_hw_decode, load_ui_theme, save_ui_theme
+from tools.midnight import apply_style, PALETTES
+try:
+    from tools.glass import GlassRenderer
+except ImportError:
+    GlassRenderer=None
 APP="Stream VAR "+updater.local_version()
 ROOT=Path(__file__).resolve().parent
 ACTIVE_POLL_MS=100; IDLE_TRAY_POLL_MS=250
-RED=ACC
+
 
 class App:
     def __init__(self,root,instance=None,start_in_tray=False):
@@ -20,13 +24,16 @@ class App:
         self.stop=threading.Event(); self.controller=None; self.cooldown=0
         self.tray_ready=False; self.hidden=bool(start_in_tray and sys.platform=="win32")
         self.close_pending=False; self.exiting=False; self.update_busy=False; self.shortcut_pending=False
-        self.update_stop=threading.Event(); self.shutdown_job=None
-        root.title(APP); root.geometry("1000x780"); root.minsize(890,740); root.configure(bg=BG)
+        self.update_stop=threading.Event(); self.shutdown_job=None;self.poll_job=None
+        self.glass=None;self.ui_theme=load_ui_theme()
+        self.palette=PALETTES[self.ui_theme]
+        BG,PANEL,FG,HOVER=(self.palette[k] for k in ("BG","PANEL","TEXT","HOVER"))
+        root.title(APP); root.geometry("1060x790"); root.minsize(960,740); root.configure(bg=BG)
         root.protocol("WM_DELETE_WINDOW",self.close)
         root.report_callback_exception=self.callback_exception
         try: root.iconbitmap(str(ROOT/"assets"/"streamvar.ico"))
         except tk.TclError: pass
-        apply_style(self)
+        apply_style(self,self.ui_theme)
         ttk.Style(root).configure("Horizontal.TScale",background=PANEL,troughcolor=HOVER)
         self.port=tk.StringVar(value="4455"); self.password=tk.StringVar()
         self.volume=tk.IntVar(value=65); self.mute=tk.BooleanVar(value=True)
@@ -36,35 +43,35 @@ class App:
         self.theme_key=load_theme()
         self.theme_choice=tk.StringVar(value=get_theme(self.theme_key).label)
         self.theme_description=tk.StringVar()
-        outer=ttk.Frame(root,padding=(18,12,18,14)); outer.pack(fill="both",expand=True)
-        top=ttk.Frame(outer);top.pack(fill="x",pady=(0,12))
-        ttk.Label(top,text="StreamVAR",style="Brand.TLabel").pack(side="left")
-        ttk.Label(top,text="4hemuz4",style="Author.TLabel").pack(side="right")
-        ttk.Separator(outer).pack(fill="x",pady=(0,12))
-        shell=ttk.Frame(outer);shell.pack(fill="both",expand=True)
-        side=ttk.Frame(shell,style="SideCard.TFrame",padding=12);side.pack(side="left",fill="y",padx=(0,14))
+        # Shared reference layout: text tabs, a single underline, brand and theme.
+        outer=ttk.Frame(root,padding=(34,22,34,22));outer.pack(fill="both",expand=True)
+        top=ttk.Frame(outer);top.pack(fill="x",pady=(0,19))
+        nav=ttk.Frame(top);nav.pack(side="left")
+        self.theme_button=ttk.Button(top,text="Светлая тема" if self.ui_theme=="dark" else "Тёмная тема",
+                                     style="Theme.TButton",command=self.change_ui_theme)
+        self.theme_button.pack(side="right")
+        ttk.Label(top,text="StreamVAR",style="Brand.TLabel").pack(side="right",padx=18)
         self.pages={};self.nav={};self.active_page=None
-        main=ttk.Frame(shell);main.pack(side="left",fill="both",expand=True)
+        main=ttk.Frame(outer);main.pack(fill="both",expand=True)
         self.page_title=tk.StringVar()
-        ttk.Label(main,textvariable=self.page_title,style="PageTitle.TLabel").pack(anchor="w",pady=(0,12))
+        ttk.Label(main,textvariable=self.page_title,style="PageTitle.TLabel").pack(anchor="w",pady=(0,14))
         container=ttk.Frame(main);container.pack(fill="both",expand=True)
-        for key,label in (("live","Эфир"),("theme","Оформление"),("settings","Настройки")):
+        for i,(key,label) in enumerate((("live","Эфир"),("theme","Оформление"),("settings","Настройки"))):
             page=ttk.Frame(container);self.pages[key]=page
-            button=ttk.Button(side,text=label,style="Nav.TButton",command=lambda k=key:self.show_page(k),width=17)
-            button.pack(fill="x",pady=3);self.nav[key]=button
-        ttk.Label(side,text=updater.local_version(),style="SidebarMuted.TLabel").pack(side="bottom",anchor="w")
+            button=ttk.Button(nav,text=label,style="Nav.TButton",command=lambda k=key:self.show_page(k))
+            button.grid(row=0,column=i,sticky="ew",padx=(0,8));self.nav[key]=button
         def card(page,title):
-            f=ttk.Frame(page,style="Card.TFrame",padding=16);f.pack(fill="x",pady=(0,12))
+            f=ttk.Frame(page,style="Card.TFrame",padding=(26,18));f.pack(fill="x",pady=(0,16))
             ttk.Label(f,text=title,style="Section.TLabel").pack(anchor="w",pady=(0,10));return f
         live=self.pages["live"]
         replay=card(live,"Повтор эфира")
-        ttk.Label(replay,textvariable=self.state,style="User.TLabel").pack(anchor="w",pady=(0,12))
-        self.play_button=self.button(replay,"Показать повтор · F8",lambda:self.launch("play"),red=True)
+        ttk.Label(replay,textvariable=self.state,style="PanelStatus.TLabel").pack(anchor="w",pady=(0,12))
+        self.play_button=self.button(replay,"Показать повтор (F8)",lambda:self.launch("play"),red=True)
         self.play_button.pack(fill="x",pady=(0,8))
         row=ttk.Frame(replay,style="Panel.TFrame");row.pack(fill="x")
         self.test_button=self.button(row,"Тест заставки",lambda:self.launch("test"))
         self.test_button.pack(side="left",fill="x",expand=True,padx=(0,5))
-        self.cancel_button=self.button(row,"Отмена · F9",self.cancel)
+        self.cancel_button=self.button(row,"Отмена (F9)",self.cancel)
         self.cancel_button.pack(side="left",fill="x",expand=True,padx=(5,0))
         conn=card(live,"Подключение OBS")
         fields=ttk.Frame(conn,style="Panel.TFrame");fields.pack(fill="x")
@@ -88,7 +95,12 @@ class App:
         else: self.theme_description.set(get_theme(self.theme_key).description)
         media=card(self.pages["theme"],"Звук и воспроизведение")
         self.label(media,"Громкость заставки").pack(anchor="w")
-        tk.Scale(media,variable=self.volume,from_=0,to=100,orient="horizontal",bg=PANEL,fg=FG,highlightthickness=0,troughcolor=HOVER,activebackground=ACC,length=220).pack(fill="x",pady=4)
+        volume_row=ttk.Frame(media,style="Panel.TFrame");volume_row.pack(fill="x",pady=(2,6))
+        self.volume_label=tk.StringVar(value=f"{self.volume.get()} %")
+        def update_volume(value):
+            v=round(float(value));self.volume.set(v);self.volume_label.set(f"{v} %")
+        ttk.Scale(volume_row,variable=self.volume,from_=0,to=100,orient="horizontal",command=update_volume).pack(side="left",fill="x",expand=True)
+        ttk.Label(volume_row,textvariable=self.volume_label,style="Panel.TLabel",width=6,anchor="e").pack(side="right",padx=(10,0))
         ttk.Checkbutton(media,text="Приглушать глобальный микрофон и звук ПК",variable=self.mute,style="Panel.TCheckbutton").pack(anchor="w")
         ttk.Checkbutton(media,text="Декодирование на GPU",variable=self.hw_decode,command=self.toggle_hw_decode,style="Panel.TCheckbutton").pack(anchor="w")
         system=card(self.pages["settings"],"Windows")
@@ -101,28 +113,43 @@ class App:
         self.update_button=self.button(updates,"Проверить обновления",self.check_update);self.update_button.pack(fill="x")
         self.hotstatus=tk.StringVar(value="")
         ttk.Label(system,textvariable=self.hotstatus,style="PanelMuted.TLabel",wraplength=530).pack(anchor="w",pady=(8,0))
-        footer=ttk.Frame(main,style="Card.TFrame",padding=14);footer.pack(side="bottom",fill="x",pady=(8,0),before=container)
+        footer=ttk.Frame(main,style="Card.TFrame",padding=(26,16));footer.pack(side="bottom",fill="x",pady=(8,0),before=container)
         self.status_label=ttk.Label(footer,textvariable=self.action,style="Panel.TLabel",wraplength=560,justify="left")
         self.status_label.pack(fill="x")
-        footer.bind("<Configure>",lambda e:self.status_label.configure(wraplength=max(200,e.width-28)))
+        footer.bind("<Configure>",lambda e:self.status_label.configure(wraplength=max(200,e.width-52)))
         self.tray_hint=tk.StringVar(value="Крестик полностью завершает работу.")
         ttk.Label(footer,textvariable=self.tray_hint,style="PanelMuted.TLabel",wraplength=520).pack(anchor="w",pady=(8,0))
         controls=ttk.Frame(footer,style="Panel.TFrame");controls.pack(fill="x",pady=(8,0))
         self.button(controls,"Выйти",self.close).pack(side="right")
         self.button(controls,"Свернуть в трей",self.hide).pack(side="left")
         self.show_page("live")
+        if GlassRenderer:
+            self.glass=GlassRenderer(root,self.ui_theme,self.palette)
+        else:
+            self.action.set("Стеклянное оформление недоступно. Запусти START.bat для установки Pillow.")
         self.tray=WindowsTray(self.events,ROOT/"assets"/"streamvar.ico")
         if self.hidden: root.withdraw()
         self.tray.start()
-        root.after(ACTIVE_POLL_MS,self.poll)
+        self.poll_job=root.after(ACTIVE_POLL_MS,self.poll)
     def show_page(self,key):
         if self.active_page==key: return
         if self.active_page:
             self.pages[self.active_page].pack_forget()
-            self.nav[self.active_page].configure(style="Nav.TButton")
+            self._nav_style(self.nav[self.active_page],"Nav.TButton")
         self.pages[key].pack(fill="both",expand=True)
-        self.active_page=key;self.nav[key].configure(style="Selected.Nav.TButton")
+        self.active_page=key;self._nav_style(self.nav[key],"Selected.Nav.TButton")
         self.page_title.set({"live":"Эфир","theme":"Оформление","settings":"Настройки"}[key])
+        if self.glass:self.glass.request(now=True)
+    def _nav_style(self,button,style):
+        if self.glass:self.glass.select_tab_style(button,style)
+        else:button.configure(style=style)
+    def change_ui_theme(self):
+        if self.close_pending or self.exiting or self.update_busy:return
+        target="light" if self.ui_theme=="dark" else "dark"
+        if not messagebox.askyesno(APP,"Сохранить оформление и закрыть StreamVAR? После следующего запуска откроется новая тема. Активный повтор будет безопасно завершён.",parent=self.root):
+            return
+        if save_ui_theme(target):self.close()
+        else:self.action.set("Не удалось сохранить оформление окна.")
 
     def toggle_hw_decode(self):
         enabled=self.hw_decode.get()
@@ -178,12 +205,13 @@ class App:
             self.preview.config(image=self.preview_image,text="")
         except (tk.TclError,OSError):
             self.preview_image=None
-            self.preview.config(image="",text="Предпросмотр недоступен",fg=MUTED,width=30,pady=50)
+            self.preview.config(image="",text="Предпросмотр недоступен",fg=self.palette["MUTED"],width=30,pady=50)
     def label(self,parent,text):
         return ttk.Label(parent,text=text,style="PanelMuted.TLabel")
     def button(self,parent,text,command,red=False):
         return ttk.Button(parent,text=text,command=command,style="Accent.TButton" if red else "TButton")
     def poll(self):
+        self.poll_job=None
         if self.exiting: return
         instance=getattr(self,"instance",None)
         if instance and instance.should_show(): self.show()
@@ -237,7 +265,7 @@ class App:
                 self.theme_menu.config(state="readonly")
                 if hasattr(self,"update_button"): self.update_button.config(state="normal")
                 if self.close_pending: self.destroy(); return
-        self.root.after(self.poll_interval(),self.poll)
+        self.poll_job=self.root.after(self.poll_interval(),self.poll)
     def poll_interval(self):
         busy=self.worker or self.close_pending or getattr(self,"update_busy",False) or getattr(self,"shortcut_pending",False)
         return IDLE_TRAY_POLL_MS if self.hidden and not busy else ACTIVE_POLL_MS
@@ -321,6 +349,7 @@ class App:
         if hasattr(self,"preview") and getattr(self,"preview_image",None) is None:
             self.update_preview()
         self.root.deiconify()
+        if getattr(self,"glass",None):self.glass.request(now=True)
         self.root.lift()
         try: self.root.focus_force()
         except tk.TclError: pass
@@ -342,6 +371,13 @@ class App:
         self.exiting=True
         if hasattr(self,"update_stop"): self.update_stop.set()
         self.stop.set()
+        for key in ("poll_job","shutdown_job"):
+            job=getattr(self,key,None)
+            if job is not None:
+                try:self.root.after_cancel(job)
+                except (tk.TclError,AttributeError):pass
+                setattr(self,key,None)
+        if getattr(self,"glass",None):self.glass.close()
         self.tray.stop()
         self.root.destroy()
     def callback_exception(self,exc,value,tb):
@@ -350,6 +386,15 @@ class App:
 
 
 if __name__=="__main__":
+    # The previous updater restarts the old interpreter directly. Re-enter the
+    # supported launcher once so Pillow is installed in the app-local venv.
+    if sys.platform=="win32" and GlassRenderer is None and "--no-glass" not in sys.argv:
+        try:
+            subprocess.Popen(["wscript.exe","//nologo",str(ROOT/"START.vbs")]+(["--tray"] if "--tray" in sys.argv else []),
+                             cwd=str(ROOT),creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+            raise SystemExit(0)
+        except OSError:
+            pass
     try:
         logging.basicConfig(filename=ROOT/"streamvar.log",level=logging.INFO,
                             format="%(asctime)s %(levelname)s %(message)s",encoding="utf-8")

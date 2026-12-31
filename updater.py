@@ -188,7 +188,8 @@ def helper(root,work,pid):
         ctypes.windll.user32.MessageBoxW(None,"Не удалось обновить Stream VAR.\n"+error+"\nРезервная копия: "+str(work/"backup"),"Stream VAR",0x10)
     if not parent_gone: return
     try:
-        subprocess.Popen([sys.executable,str(root/"app.py")],cwd=str(root),creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+        command=["wscript.exe","//nologo",str(root/"START.vbs")] if sys.platform=="win32" else [sys.executable,str(root/"app.py")]
+        subprocess.Popen(command,cwd=str(root),creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
     finally:
         if not error: shutil.rmtree(work,ignore_errors=True)
 

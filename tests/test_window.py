@@ -64,6 +64,12 @@ class Lifecycle(unittest.TestCase):
         loaded=[]; a.update_preview=lambda:loaded.append(True)
         a.show()
         self.assertEqual(loaded,[True])
+    def test_shutdown_cancels_native_callbacks(self):
+        a=self.make();a.poll_job='poll';a.shutdown_job='shutdown';a.close()
+        self.assertIn(('after_cancel',('poll',),{}),a.root.calls)
+        self.assertIn(('after_cancel',('shutdown',),{}),a.root.calls)
+        self.assertIsNone(a.poll_job)
+        self.assertIsNone(a.shutdown_job)
     def test_quit_when_idle(self):
         a=self.make(); a.events.put(("trayexit",None)); a.poll()
         self.assertTrue(a.exiting); self.assertEqual(a.root.calls[-1][0],"destroy")

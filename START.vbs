@@ -1,5 +1,5 @@
 Option Explicit
-Dim shell, fso, folder, launcher, check, code, command, q
+Dim shell, fso, folder, launcher, check, code, command, q, venvPython, venvPythonW, glassCheck, fallback
 Set shell = CreateObject("WScript.Shell")
 Set fso = CreateObject("Scripting.FileSystemObject")
 folder = fso.GetParentFolderName(WScript.ScriptFullName)
@@ -24,7 +24,29 @@ If code <> 0 Then
     MsgBox "Python 3.10+ with Tkinter is required. Install Python for Windows and try again.", 16, "Stream VAR"
     WScript.Quit 1
 End If
+glassCheck = " -c " & q & "from PIL import Image,ImageFilter" & q
+fallback = False
+If RunHidden(launcher & glassCheck) <> 0 Then
+    venvPython = fso.BuildPath(folder, ".venv\Scripts\python.exe")
+    venvPythonW = fso.BuildPath(folder, ".venv\Scripts\pythonw.exe")
+    If Not fso.FileExists(venvPython) Then
+        code = RunHidden(launcher & " -m venv " & q & fso.BuildPath(folder, ".venv") & q)
+    End If
+    If fso.FileExists(venvPython) And fso.FileExists(venvPythonW) Then
+        If RunHidden(q & venvPython & q & glassCheck) <> 0 Then
+            code = RunHidden(q & venvPython & q & " -m pip install --disable-pip-version-check --timeout 15 --retries 1 " & q & "Pillow>=11.3,<14" & q)
+        End If
+        If RunHidden(q & venvPython & q & glassCheck) = 0 Then
+            launcher = q & venvPythonW & q
+        Else
+            fallback = True
+        End If
+    Else
+        fallback = True
+    End If
+End If
 command = launcher & " " & q & fso.BuildPath(folder, "app.py") & q
+If fallback Then command = command & " --no-glass"
 If WScript.Arguments.Count > 0 Then
     If WScript.Arguments(0) = "--tray" Then command = command & " --tray"
 End If

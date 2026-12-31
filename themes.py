@@ -48,6 +48,8 @@ def read_preferences(path=PREFERENCES):
         key=data.get("theme")
         if isinstance(key,str) and key in THEMES: result["theme"]=key
         if isinstance(data.get("hw_decode"),bool): result["hw_decode"]=data["hw_decode"]
+        ui=data.get("ui_theme")
+        if ui in ("dark","light"): result["ui_theme"]=ui
         return result
     except (OSError,ValueError,TypeError): return {}
 def load_theme(path=PREFERENCES):
@@ -71,3 +73,9 @@ def save_theme(key,path=PREFERENCES):
     return save_preference("theme",key,path)
 def save_hw_decode(enabled,path=PREFERENCES):
     return save_preference("hw_decode",bool(enabled),path)
+
+def load_ui_theme(path=PREFERENCES):
+    return read_preferences(path).get("ui_theme","dark")
+def save_ui_theme(theme,path=PREFERENCES):
+    if theme not in ("dark","light"): raise ValueError("Неизвестная тема окна")
+    return save_preference("ui_theme",theme,path)

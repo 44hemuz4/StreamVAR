@@ -14,12 +14,18 @@ class LayoutTest(unittest.TestCase):
                 for key in app.pages:
                     app.show_page(key);root.update()
                     self.assertEqual(app.active_page,key)
+                    if app.glass and app.glass.scene_key is not None:
+                        self.assertTrue(any(name=="Card.TFrame" for name,_ in app.glass.scene_key[2]))
+                        self.assertLessEqual(len(app.glass.cache),4)
                     if root.winfo_viewable():
                         page=app.pages[key]
                         self.assertGreaterEqual(page.winfo_height(),page.winfo_reqheight())
                         self.assertGreaterEqual(page.winfo_width(),page.winfo_reqwidth())
-                self.assertEqual(app.nav["settings"].cget("style"),"Selected.Nav.TButton")
+                self.assertTrue(str(app.nav["settings"].cget("style")).endswith("Selected.Nav.TButton"))
                 app.close()
                 self.assertTrue(app.exiting)
+                if app.glass:
+                    self.assertTrue(app.glass.closed)
+                    self.assertIsNone(app.glass.job)
             finally:
                 if not app.exiting: app.destroy()
