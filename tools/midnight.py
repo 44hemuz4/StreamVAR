@@ -197,3 +197,29 @@ def apply_style(self,theme="dark"):
     self.root.option_add('*TCombobox*Listbox.selectBackground',SELECTED)
     self.root.option_add('*TCombobox*Listbox.selectForeground',TEXT)
 
+
+
+def style_volume(self, theme):
+    """Native ttk.Scale with a slim rounded track and circular thumb."""
+    s=ttk.Style(self.root)
+    palette=PALETTES[theme]
+    scale=max(1.,float(self.root.tk.call("tk","scaling"))/(4/3))
+    n=round(20*scale)
+    def track_pixel(x,y):
+        center=(n-1)/2
+        radius=max(2,round(3*scale))
+        dx=max(radius-x-.5,0,x+.5-(n-radius))
+        dy=abs(y-center)
+        alpha=round(145*max(0,min(1,radius+.5-(dx*dx+dy*dy)**.5)))
+        return (*_rgb(palette["MUTED"]),alpha)
+    def thumb_pixel(x,y):
+        radius=n/2-1
+        distance=((x-(n-1)/2)**2+(y-(n-1)/2)**2)**.5
+        alpha=round(255*max(0,min(1,radius+.5-distance)))
+        return (*_rgb(palette["ACC"]),alpha)
+    track=_png_image(self.root,n,n,track_pixel)
+    thumb=_png_image(self.root,n,n,thumb_pixel)
+    self._ui_images.extend((track,thumb))
+    s.element_create("Midnight.Scale.trough","image",track,border=(n//2-1,0,n//2-1,0),sticky="ew")
+    s.element_create("Midnight.Scale.slider","image",thumb,sticky="")
+    s.layout("Horizontal.TScale",[("Midnight.Scale.trough",{"sticky":"ew","children":[("Midnight.Scale.slider",{"side":"left","sticky":""})]})])

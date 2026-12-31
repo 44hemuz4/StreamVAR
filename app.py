@@ -8,7 +8,7 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 from controller import Obs, Controller, Cancelled, setup
 from themes import THEMES, get_theme, load_theme, save_theme, load_hw_decode, save_hw_decode, load_ui_theme, save_ui_theme
-from tools.midnight import apply_style, PALETTES
+from tools.midnight import apply_style, style_volume, PALETTES
 try:
     from tools.glass import GlassRenderer
 except ImportError:
@@ -34,7 +34,7 @@ class App:
         try: root.iconbitmap(str(ROOT/"assets"/"streamvar.ico"))
         except tk.TclError: pass
         apply_style(self,self.ui_theme)
-        ttk.Style(root).configure("Horizontal.TScale",background=PANEL,troughcolor=HOVER)
+        style_volume(self,self.ui_theme)
         self.port=tk.StringVar(value="4455"); self.password=tk.StringVar()
         self.volume=tk.IntVar(value=65); self.mute=tk.BooleanVar(value=True)
         self.hw_decode=tk.BooleanVar(value=load_hw_decode())
@@ -99,7 +99,7 @@ class App:
         self.volume_label=tk.StringVar(value=f"{self.volume.get()} %")
         def update_volume(value):
             v=round(float(value));self.volume.set(v);self.volume_label.set(f"{v} %")
-        ttk.Scale(volume_row,variable=self.volume,from_=0,to=100,orient="horizontal",command=update_volume).pack(side="left",fill="x",expand=True)
+        ttk.Scale(volume_row,style="Horizontal.TScale",variable=self.volume,from_=0,to=100,orient="horizontal",command=update_volume).pack(side="left",fill="x",expand=True)
         ttk.Label(volume_row,textvariable=self.volume_label,style="Panel.TLabel",width=6,anchor="e").pack(side="right",padx=(10,0))
         ttk.Checkbutton(media,text="Приглушать глобальный микрофон и звук ПК",variable=self.mute,style="Panel.TCheckbutton").pack(anchor="w")
         ttk.Checkbutton(media,text="Декодирование на GPU",variable=self.hw_decode,command=self.toggle_hw_decode,style="Panel.TCheckbutton").pack(anchor="w")

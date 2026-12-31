@@ -204,6 +204,7 @@ class GlassRenderer:
         if isinstance(w,ttk.Frame):return 'frame'
         if isinstance(w,ttk.Button):return 'button'
         if isinstance(w,ttk.Checkbutton):return 'check'
+        if isinstance(w,ttk.Scale):return 'scale'
         if isinstance(w,(ttk.Entry,ttk.Combobox)):return 'input'
         return None
 
@@ -243,7 +244,7 @@ class GlassRenderer:
                 opts['children']=[('Label.padding',{'sticky':'nsew','children':[('Label.label',{'sticky':'nsew'})]})]
             elif kind in ('button','input'):
                 opts['children']=self.style.layout(base)[0][1].get('children',[])
-            elif kind=='check':
+            elif kind in ('check','scale'):
                 opts['children']=self.style.layout(base)
             self.style.layout(derived,[(record['name'],opts)])
             record.update(base=base,style=derived,key=None,fingerprint=None)
@@ -262,7 +263,7 @@ class GlassRenderer:
         rx,ry=self.root.winfo_rootx(),self.root.winfo_rooty()
         items=[]
         for w in self._walk(self.root):
-            if isinstance(w,(ttk.Frame,ttk.Label,ttk.Button,ttk.Entry,ttk.Combobox,ttk.Checkbutton)):
+            if isinstance(w,(ttk.Frame,ttk.Label,ttk.Button,ttk.Entry,ttk.Combobox,ttk.Checkbutton,ttk.Scale)):
                 base=self._base(w);rect=self._rect(w,rx,ry,W,H)
                 if rect[2]>rect[0] and rect[3]>rect[1]:items.append((w,base,rect))
         if not items:
