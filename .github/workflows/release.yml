@@ -9,12 +9,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: streamvar-release
+  group: streamvar-release-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
   test:
     name: Python tests (Windows and Linux)
+    timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
@@ -36,6 +37,9 @@ jobs:
 
   release:
     name: Publish ZIP and changelog
+    concurrency:
+      group: streamvar-publish
+      cancel-in-progress: false
     needs: test
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
