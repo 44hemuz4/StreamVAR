@@ -1,7 +1,7 @@
 """Headless tests of app lifecycle. Native Windows tray needs a Windows desktop."""
 import pathlib,sys,queue,threading,unittest
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]))
-from app import App,ACTIVE_POLL_MS,IDLE_TRAY_POLL_MS
+from app import App,ACTIVE_POLL_MS,IDLE_TRAY_POLL_MS,IDLE_WINDOW_POLL_MS,MAX_EVENTS_PER_TICK
 class Dummy:
     def __init__(self): self.calls=[]
     def __getattr__(self,n):
@@ -55,15 +55,26 @@ class Lifecycle(unittest.TestCase):
         a.worker=object(); a.poll()
         self.assertEqual(a.root.calls[-1][1][0],ACTIVE_POLL_MS)
         a.worker=None; a.show(); a.poll()
-        self.assertEqual(a.root.calls[-1][1][0],ACTIVE_POLL_MS)
+        self.assertEqual(a.root.calls[-1][1][0],IDLE_WINDOW_POLL_MS)
     def test_hidden_preview_is_released_and_reloaded(self):
         a=self.make(); a.preview=Dummy(); a.preview_image=object()
         a.hide()
         self.assertIsNone(a.preview_image)
         self.assertEqual(a.preview.calls[-1][2],{"image":""})
         loaded=[]; a.update_preview=lambda:loaded.append(True)
-        a.show()
+        a.active_page="live"; a.show()
+        self.assertEqual(loaded,[])
+        a.active_page="theme"; a.load_visible_preview()
         self.assertEqual(loaded,[True])
+    def test_poll_budget_preserves_pending_events(self):
+        a=self.make()
+        for i in range(MAX_EVENTS_PER_TICK+4): a.events.put(("status",str(i)))
+        a.poll()
+        self.assertEqual(a.events.qsize(),4)
+        self.assertEqual(a.root.calls[-1][1][0],10)
+        a.poll()
+        self.assertTrue(a.events.empty())
+
     def test_shutdown_cancels_native_callbacks(self):
         a=self.make();a.poll_job='poll';a.shutdown_job='shutdown';a.close()
         self.assertIn(('after_cancel',('poll',),{}),a.root.calls)

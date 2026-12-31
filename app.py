@@ -11,7 +11,8 @@ from themes import THEMES, get_theme, load_theme, save_theme, load_hw_decode, sa
 from tools.midnight import apply_style, style_volume, PALETTES
 APP="Stream VAR "+updater.local_version()
 ROOT=Path(__file__).resolve().parent
-ACTIVE_POLL_MS=100; IDLE_TRAY_POLL_MS=250
+ACTIVE_POLL_MS=100; IDLE_TRAY_POLL_MS=250; IDLE_WINDOW_POLL_MS=160
+MAX_EVENTS_PER_TICK=64
 
 
 class App:
@@ -87,8 +88,7 @@ class App:
         self.theme_menu=ttk.Combobox(theme_controls,textvariable=self.theme_choice,values=[t.label for t in THEMES.values()],state="readonly",width=22)
         self.theme_menu.pack(fill="x",pady=(0,10));self.theme_menu.bind("<<ComboboxSelected>>",self.select_theme)
         ttk.Label(theme_controls,textvariable=self.theme_description,style="PanelMuted.TLabel",wraplength=275,justify="left").pack(anchor="w",fill="x")
-        if not self.hidden: self.update_preview()
-        else: self.theme_description.set(get_theme(self.theme_key).description)
+        self.theme_description.set(get_theme(self.theme_key).description)
         media=card(self.pages["theme"],"Звук и воспроизведение")
         self.label(media,"Громкость заставки").pack(anchor="w")
         volume_row=ttk.Frame(media,style="Panel.TFrame");volume_row.pack(fill="x",pady=(2,6))
@@ -130,11 +130,14 @@ class App:
     def show_page(self,key):
         if self.active_page==key: return
         if self.active_page:
+            if self.active_page=="theme": self.release_preview()
             self.pages[self.active_page].pack_forget()
             self._nav_style(self.nav[self.active_page],"Nav.TButton")
         self.pages[key].pack(fill="both",expand=True)
         self.active_page=key;self._nav_style(self.nav[key],"Selected.Nav.TButton")
         self.page_title.set({"live":"Эфир","theme":"Оформление","settings":"Настройки"}[key])
+        if key=="theme" and not self.hidden:
+            self.root.after_idle(self.load_visible_preview)
     def _nav_style(self,button,style):
         button.configure(style=style)
     def change_ui_theme(self):
@@ -191,6 +194,15 @@ class App:
         saved=save_theme(self.theme_key)
         self.action.set("Оформление изменено. Следующий тест или повтор использует новую тему." if saved else
                         "Тема выбрана, но не удалось сохранить её для следующего запуска.")
+    def release_preview(self):
+        if getattr(self,"preview_image",None) is not None:
+            self.preview.config(image="")
+            self.preview_image=None
+
+    def load_visible_preview(self):
+        if not self.exiting and not self.hidden and self.active_page=="theme" and self.preview_image is None:
+            self.update_preview()
+
     def update_preview(self):
         theme=get_theme(self.theme_key)
         self.theme_description.set(theme.description)
@@ -209,7 +221,8 @@ class App:
         if self.exiting: return
         instance=getattr(self,"instance",None)
         if instance and instance.should_show(): self.show()
-        while True:
+        # Keep a burst of worker/tray messages from monopolizing Tk.
+        for _ in range(MAX_EVENTS_PER_TICK):
             try: kind,value=self.events.get_nowait()
             except queue.Empty: break
             if kind=="shortcut_done":
@@ -259,10 +272,11 @@ class App:
                 self.theme_menu.config(state="readonly")
                 if hasattr(self,"update_button"): self.update_button.config(state="normal")
                 if self.close_pending: self.destroy(); return
-        self.poll_job=self.root.after(self.poll_interval(),self.poll)
+        self.poll_job=self.root.after(10 if not self.events.empty() else self.poll_interval(),self.poll)
     def poll_interval(self):
         busy=self.worker or self.close_pending or getattr(self,"update_busy",False) or getattr(self,"shortcut_pending",False)
-        return IDLE_TRAY_POLL_MS if self.hidden and not busy else ACTIVE_POLL_MS
+        if busy: return ACTIVE_POLL_MS
+        return IDLE_TRAY_POLL_MS if self.hidden else IDLE_WINDOW_POLL_MS
     def launch(self,mode):
         if self.worker or self.close_pending or getattr(self,"update_busy",False): return
         if mode=="play" and time.monotonic()<self.cooldown:
@@ -333,16 +347,14 @@ class App:
             self.hidden=True
             self.root.withdraw()
             # Release the decoded menu thumbnail while it cannot be seen.
-            if getattr(self,"preview_image",None) is not None:
-                self.preview.config(image="")
-                self.preview_image=None
+            self.release_preview()
         else:
             self.root.iconify()
     def show(self):
         self.hidden=False
-        if hasattr(self,"preview") and getattr(self,"preview_image",None) is None:
-            self.update_preview()
         self.root.deiconify()
+        if getattr(self,"active_page",None)=="theme":
+            self.root.after_idle(self.load_visible_preview)
         self.root.lift()
         try: self.root.focus_force()
         except tk.TclError: pass
