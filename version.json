@@ -61,7 +61,7 @@
     "tests/test_controller.py": "4048051047da1dfac0669b1de8af51608851a279d2b0503364742f373b0da822",
     "tests/test_glass_ui.py": "c7b51edbd1ea6b2a82eeed529f9d2c45683c7fa80851248fba5e18f15b142e90",
     "tests/test_themes.py": "4605f604fa97f551f46453570303446d20e548681fadd925df83ef892d08098b",
-    "tests/test_ui_layout.py": "7dbc4c4550b94cea171dda8021370b6de6ed38614bf795a9e0f6113ad7d91a67",
+    "tests/test_ui_layout.py": "728d44ae88cbe1cd550a1b444523942a1c09c910aeebc4f24fb4892dc0799cf6",
     "tests/test_updater.py": "308a3caca4333b755779b84ff195ff9aa284fa5b523ad7da3bb6c6d55afd44ed",
     "tests/test_window.py": "8369e42616776ed1b70ee7cad214379f96f308db71c293754e7493d541c9978f",
     "tests/test_windows_integration.py": "4a8427364bb602dbea43f5fcb83926736f6e4b49063e048379d99badf53c2139",

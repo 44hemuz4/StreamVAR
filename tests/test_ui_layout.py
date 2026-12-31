@@ -20,7 +20,13 @@ class LayoutTest(unittest.TestCase):
                     app.show_page(key);root.update_idletasks()
                     self.assertEqual(app.active_page,key)
                     self.assertEqual(len(app.theme_assets.cache),assets)
-                    self.assertEqual(set(root.tk.call("image","names")),original)
+                    images=set(root.tk.call("image","names"))
+                    if key=="theme":
+                        self.assertIsNotNone(app.preview_image)
+                        self.assertEqual(images,original | {str(app.preview_image)})
+                    else:
+                        self.assertIsNone(app.preview_image)
+                        self.assertEqual(images,original)
                     if root.winfo_viewable() and app.pages[key].winfo_ismapped():
                         page=app.pages[key]
                         self.assertGreaterEqual(page.winfo_height(),page.winfo_reqheight())
