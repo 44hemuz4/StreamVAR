@@ -1,0 +1,32 @@
+name: Go preview CI
+on:
+  push:
+    branches: [go-migration]
+  pull_request:
+    paths: ['go-port/**', '.github/workflows/go-preview.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: go-port
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.x'
+          cache: false
+      - run: go mod download
+      - run: go test -race ./...
+      - run: go vet ./...
+      - run: GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -H windowsgui" -o ../StreamVAR-Go.exe .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StreamVAR-Go-preview
+          path: |
+            StreamVAR-Go.exe
+            assets/
+            go-port/README.md
