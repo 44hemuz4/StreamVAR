@@ -49,12 +49,19 @@ jobs:
         run: |
           set -euo pipefail
           tag='go-preview-1'
-          if gh release view "$tag" >/dev/null 2>&1; then
-            echo "Preview already exists; refusing to overwrite."
-            exit 0
-          fi
-          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then
-            echo "Tag already exists; refusing to overwrite."
+          expected='03c1e92c83901ab8049ac70ab369f02b0b984d8d'
+          actual="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)"
+          if [[ "$actual" != "$expected" ]]; then
+            echo "Unexpected preview tag target; refusing to publish."
             exit 1
           fi
-          gh release create "$tag" --target "$GITHUB_SHA" --prerelease --latest=false --title 'StreamVAR — Go Preview 1' --notes-file dist/release-notes.md dist/StreamVAR-Go-preview1-windows-x64.zip dist/StreamVAR-Go-preview1-windows-x64.zip.sha256
+          if draft="$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null)"; then
+            if [[ "$draft" == "true" ]]; then
+              gh release upload "$tag" --clobber dist/StreamVAR-Go-preview1-windows-x64.zip dist/StreamVAR-Go-preview1-windows-x64.zip.sha256
+              gh release edit "$tag" --draft=false --prerelease --latest=false --title 'StreamVAR — Go Preview 1' --notes-file dist/release-notes.md
+            else
+              echo "Preview already published; not overwriting."
+            fi
+          else
+            gh release create "$tag" --verify-tag --prerelease --latest=false --title 'StreamVAR — Go Preview 1' --notes-file dist/release-notes.md dist/StreamVAR-Go-preview1-windows-x64.zip dist/StreamVAR-Go-preview1-windows-x64.zip.sha256
+          fi
