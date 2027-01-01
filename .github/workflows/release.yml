@@ -2,7 +2,7 @@ name: Test and release StreamVAR
 
 on:
   push:
-    branches: [main]
+    branches: [legacy-python]
   workflow_dispatch:
 
 permissions:
@@ -39,7 +39,7 @@ jobs:
       group: streamvar-publish
       cancel-in-progress: false
     needs: test
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/legacy-python'
     runs-on: ubuntu-latest
     permissions:
       contents: write
