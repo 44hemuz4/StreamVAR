@@ -108,6 +108,10 @@ class App:
         if sys.platform!="win32":
             self.startup_button.config(state="disabled");self.shortcut_button.config(state="disabled")
         updates=card(self.pages["settings"],"Обновления")
+        self.update_channel=tk.StringVar(value="Стабильный")
+        self.channel_box=ttk.Combobox(updates,textvariable=self.update_channel,values=("Стабильный","Beta (Go)"),state="readonly")
+        self.channel_box.pack(fill="x",pady=(0,6))
+        ttk.Label(updates,text="Beta: отдельная папка. Возврат — прежний START.bat.",style="PanelMuted.TLabel",wraplength=400).pack(anchor="w",pady=(0,6))
         self.update_button=self.button(updates,"Проверить обновления",self.check_update);self.update_button.pack(fill="x")
         self.hotstatus=tk.StringVar(value="")
         ttk.Label(system,textvariable=self.hotstatus,style="PanelMuted.TLabel",wraplength=530).pack(anchor="w",pady=(8,0))
@@ -239,7 +243,7 @@ class App:
                 self.action.set("Ярлык StreamVAR создан: "+detail if ok else "Не удалось создать ярлык: "+detail)
             elif kind=="update_checked":
                 if self.close_pending: self.destroy(); return
-                if value is not None and messagebox.askyesno(APP,f"Доступна версия {value[2]}. Скачать и установить? Stream VAR перезапустится.",parent=self.root):
+                if value is not None and messagebox.askyesno(APP,f"Доступна версия {value[2]}. Скачать и установить? "+("Beta установится отдельно; вернуться можно через прежний START.bat." if value[0]=="beta" else "Stream VAR перезапустится."),parent=self.root):
                     self.download_update(value)
                 else:
                     self.update_busy=False; self.set_controls(True)
@@ -320,11 +324,13 @@ class App:
         for b in (self.connect_button,self.setup_button,self.test_button,self.play_button,self.update_button):
             b.config(state="normal" if enabled else "disabled")
         self.theme_menu.config(state="readonly" if enabled else "disabled")
+        self.channel_box.config(state="readonly" if enabled else "disabled")
     def check_update(self):
         if self.worker or self.close_pending or self.update_busy or self.shortcut_pending: return
         self.update_busy=True; self.set_controls(False)
         self.action.set("Проверяю обновления на GitHub…")
-        self.update_task(lambda:updater.check(stop=self.update_stop),"update_checked")
+        channel="beta" if self.update_channel.get().startswith("Beta") else "stable"
+        self.update_task(lambda:updater.check(stop=self.update_stop,channel=channel),"update_checked")
     def download_update(self,update):
         self.update_busy=True; self.set_controls(False)
         self.action.set("Скачиваю и проверяю файлы обновления…")

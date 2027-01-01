@@ -64,13 +64,31 @@ def get(url, limit, stop=None):
             chunks.append(chunk)
         return b"".join(chunks)
 
-def check(root=ROOT, stop=None):
-    ref=json.loads(get(f"https://api.github.com/repos/{REPO}/git/ref/heads/main",MAX_MANIFEST,stop))
-    sha=ref["object"]["sha"]
-    if not re.fullmatch(r"[0-9a-f]{40}",sha): raise ValueError("Не удалось определить коммит GitHub.")
+def check(root=ROOT, stop=None, channel="stable"):
+    if channel=="beta": return check_preview(stop)
+    if channel!="stable": raise ValueError("Неизвестный канал обновлений")
+    # Only published releases are offered; main may contain an untested build.
+    from urllib.error import HTTPError
+    try:
+        release=json.loads(get(f"https://api.github.com/repos/{REPO}/releases/latest",MAX_MANIFEST,stop))
+    except HTTPError as e:
+        if e.code==404: return None
+        raise
+    tag=release["tag_name"]
+    if not re.fullmatch(r"v[0-9]+\.[0-9]+(?:\.[0-9]+)?",tag): raise ValueError("Некорректный тег GitHub.")
+    if version_tuple(tag[1:])<=version_tuple(local_version(root)): return None
+    ref=json.loads(get(f"https://api.github.com/repos/{REPO}/git/ref/tags/{tag}",MAX_MANIFEST,stop))
+    obj=ref["object"]
+    # Workflow creates lightweight tags. Also accept one annotated tag.
+    if obj["type"]=="tag":
+        sha=obj["sha"]
+        if not re.fullmatch(r"[0-9a-f]{40}",sha): raise ValueError("Некорректный тег.")
+        obj=json.loads(get(f"https://api.github.com/repos/{REPO}/git/tags/{sha}",MAX_MANIFEST,stop))["object"]
+    sha=obj["sha"]
+    if obj["type"]!="commit" or not re.fullmatch(r"[0-9a-f]{40}",sha): raise ValueError("Не удалось определить коммит GitHub.")
     raw=get(f"https://raw.githubusercontent.com/{REPO}/{sha}/{VERSION_FILE}",MAX_MANIFEST,stop)
     info=parse_manifest(raw)
-    if version_tuple(info["version"])<=version_tuple(local_version(root)): return None
+    if version_tuple(info["version"])!=version_tuple(tag[1:]): raise ValueError("Версия тега не совпадает с манифестом.")
     return sha,raw,info["version"]
 
 def stage_archive(zip_path, raw, stage):
@@ -98,6 +116,7 @@ def stage_archive(zip_path, raw, stage):
     (stage/VERSION_FILE).write_bytes(raw)
 
 def download(update,stop=None):
+    if update[0]=="beta": return download_preview(update[1],stop)
     sha,raw,_=update
     if not re.fullmatch(r"[0-9a-f]{40}",sha): raise ValueError("Некорректный коммит.")
     work=Path(tempfile.mkdtemp(prefix="streamvar-update-"))
@@ -155,6 +174,103 @@ def install(root,stage,backup):
             else: target.unlink(missing_ok=True)
         raise
 
+# The beta executable is a different application format; do not overwrite the Python install.
+PREVIEW = "StreamVAR-Go.exe"
+PREVIEW_DIR = PREVIEW.removesuffix(".exe")
+PREVIEW_RE = re.compile(r"go-preview-([1-9][0-9]{0,5})$")
+MAX_PREVIEW = 80 * 1024 * 1024
+
+def preview_asset(release, name):
+    url = f"https://github.com/{REPO}/releases/download/{release['tag_name']}/{name}"
+    for a in release.get("assets", []):
+        if a.get("name") == name and a.get("browser_download_url") == url:
+            return a
+    return None
+
+def check_preview(stop=None):
+    releases=json.loads(get(f"https://api.github.com/repos/{REPO}/releases?per_page=30",2*1024*1024,stop))
+    candidates=[]
+    for r in releases:
+        m=PREVIEW_RE.fullmatch(str(r.get("tag_name","")))
+        if not m or r.get("draft") or r.get("prerelease") is not True: continue
+        name=f"{PREVIEW_DIR}-preview{m[1]}-windows-x64.zip"
+        a=preview_asset(r,name); checksum=preview_asset(r,name+".sha256")
+        if a and checksum and 0 < a.get("size",0) <= MAX_PREVIEW:
+            candidates.append((int(m[1]),r,a,checksum))
+    if not candidates: return None
+    _,r,a,checksum=max(candidates,key=lambda x:x[0])
+    return "beta",{"archive":a,"checksum":checksum,"tag":r["tag_name"]},r["tag_name"],str(r.get("body") or "")
+
+def unpack_preview(archive, stage):
+    total=0; seen=set(); stage=Path(stage)
+    with zipfile.ZipFile(archive) as z:
+        if len(z.infolist())>1000: raise ValueError("Слишком много файлов Beta")
+        for i in z.infolist():
+            if i.is_dir(): continue
+            prefix,sep,name=i.filename.partition("/")
+            if prefix!=PREVIEW_DIR or not sep or name.casefold() in seen or stat.S_ISLNK(i.external_attr>>16):
+                raise ValueError("Небезопасный архив Beta")
+            seen.add(name.casefold())
+            if name not in (PREVIEW,"README.md") and not (name.startswith("assets/") and valid_path(name)):
+                raise ValueError("Неожиданный файл Beta: "+name)
+            total+=i.file_size
+            if total>MAX_PREVIEW: raise ValueError("Распакованный архив Beta слишком большой")
+            dest=stage/name; dest.parent.mkdir(parents=True,exist_ok=True)
+            with z.open(i) as src, dest.open("xb") as dst: shutil.copyfileobj(src,dst,65536)
+    exe=stage/PREVIEW
+    if not exe.is_file() or exe.stat().st_size<1024:
+        raise ValueError("В Beta отсутствует Windows EXE")
+    with exe.open("rb") as f: magic=f.read(2)
+    if magic!=b"MZ":
+        raise ValueError("В Beta отсутствует Windows EXE")
+
+def download_preview(info,stop=None):
+    tag=info["tag"]; m=PREVIEW_RE.fullmatch(tag)
+    if not m: raise ValueError("Некорректный тег Beta")
+    name=f"{PREVIEW_DIR}-preview{m[1]}-windows-x64.zip"
+    base=f"https://github.com/{REPO}/releases/download/{tag}/"
+    a,checksum=info["archive"],info["checksum"]
+    if a.get("name")!=name or a.get("browser_download_url")!=base+name or checksum.get("browser_download_url")!=base+name+".sha256":
+        raise ValueError("Недопустимый URL Beta")
+    expected=get(base+name+".sha256",1024,stop).decode("ascii").split()
+    if not expected or not re.fullmatch(r"[a-fA-F0-9]{64}",expected[0]): raise ValueError("Некорректный SHA-256 Beta")
+    data=get(base+name,MAX_PREVIEW,stop)
+    if len(data)!=a["size"] or hashlib.sha256(data).hexdigest()!=expected[0].lower(): raise ValueError("SHA-256 или размер Beta не совпадает")
+    work=Path(tempfile.mkdtemp(prefix="go-preview-"))
+    try:
+        archive=work/"preview.zip"; archive.write_bytes(data)
+        stage=work/"stage"; stage.mkdir(); unpack_preview(archive,stage); archive.unlink()
+        (work/"beta.json").write_text(json.dumps({"tag":tag}),encoding="utf-8")
+        shutil.copy2(Path(__file__),work/"helper.py")
+        return work
+    except BaseException:
+        shutil.rmtree(work,ignore_errors=True); raise
+
+def install_preview(root, work):
+    tag=json.loads((work/"beta.json").read_text(encoding="utf-8"))["tag"]
+    if not PREVIEW_RE.fullmatch(tag): raise ValueError("Некорректный тег Beta")
+    beta=safe_target(root,"beta"); beta.mkdir(exist_ok=True)
+    target=safe_target(root,"beta/"+tag)
+    stage=work/"stage"
+    if target.exists():
+        existing=safe_target(root,"beta/"+tag+"/"+PREVIEW)
+        if not existing.is_file() or hashlib.sha256(existing.read_bytes()).digest()!=hashlib.sha256((stage/PREVIEW).read_bytes()).digest():
+            raise ValueError("Beta уже существует и отличается; удалите или переименуйте её папку вручную.")
+    else:
+        temp=Path(tempfile.mkdtemp(prefix=".preview-",dir=beta))
+        try:
+            shutil.copytree(stage,temp,dirs_exist_ok=True)
+            settings=root/"settings.json"
+            if settings.is_file() and settings.stat().st_size<65536:
+                try:
+                    old=json.loads(settings.read_text(encoding="utf-8"))
+                    keys={"theme","hw_decode","ui_theme","channel","duration","threshold","age","size","position","cooldown","gate","emotes","hotkey","low_priority"}
+                    if isinstance(old,dict): (temp/"settings-go.json").write_text(json.dumps({k:v for k,v in old.items() if k in keys},ensure_ascii=False),encoding="utf-8")
+                except (ValueError,OSError): pass
+            os.rename(temp,target)
+        finally: shutil.rmtree(temp,ignore_errors=True)
+    return target/PREVIEW
+
 def start_helper(root,work):
     flags=getattr(subprocess,"CREATE_NO_WINDOW",0)
     subprocess.Popen([sys.executable,str(work/"helper.py"),"--install",str(root),str(work),str(os.getpid())],creationflags=flags,cwd=str(root))
@@ -175,10 +291,11 @@ def wait_parent(pid):
         elif ctypes.get_last_error()!=87: raise RuntimeError("Не удалось проверить завершение приложения.")
 
 def helper(root,work,pid):
-    error=None; parent_gone=False
+    error=None; parent_gone=False; preview=None
     try:
         wait_parent(pid); parent_gone=True
-        install(root,work/"stage",work/"backup")
+        if (work/"beta.json").is_file(): preview=install_preview(root,work)
+        else: install(root,work/"stage",work/"backup")
     except Exception as e:
         error=str(e)
         try: (root/"update_error.log").write_text(error,encoding="utf-8")
@@ -188,8 +305,8 @@ def helper(root,work,pid):
         ctypes.windll.user32.MessageBoxW(None,"Не удалось обновить Stream VAR.\n"+error+"\nРезервная копия: "+str(work/"backup"),"Stream VAR",0x10)
     if not parent_gone: return
     try:
-        command=["wscript.exe","//nologo",str(root/"START.vbs")] if sys.platform=="win32" else [sys.executable,str(root/"app.py")]
-        subprocess.Popen(command,cwd=str(root),creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+        command=[str(preview)] if preview is not None else ["wscript.exe","//nologo",str(root/"START.vbs")] if sys.platform=="win32" else [sys.executable,str(root/"app.py")]
+        subprocess.Popen(command,cwd=str(preview.parent if preview is not None else root),creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
     finally:
         if not error: shutil.rmtree(work,ignore_errors=True)
 

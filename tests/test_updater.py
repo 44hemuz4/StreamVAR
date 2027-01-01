@@ -59,10 +59,36 @@ class Updates(unittest.TestCase):
     def test_check_pins_commit_and_skips_current(self):
         with tempfile.TemporaryDirectory() as d:
             root=pathlib.Path(d); (root/"version.json").write_text('{"version":"2.3"}')
-            sha="a"*40; ref=json.dumps({"object":{"sha":sha}}).encode(); raw,_=self.manifest()
-            with patch.object(u,"get",side_effect=[ref,raw]) as g:
+            sha="a"*40; ref=json.dumps({"object":{"sha":sha,"type":"commit"}}).encode(); raw,_=self.manifest(); release=json.dumps({"tag_name":"v2.4"}).encode()
+            with patch.object(u,"get",side_effect=[release,ref,raw]) as g:
                 self.assertEqual(u.check(root),(sha,raw,"2.4"))
                 self.assertIn(sha,g.call_args.args[0])
-            raw,_=self.manifest("2.3")
-            with patch.object(u,"get",side_effect=[ref,raw]): self.assertIsNone(u.check(root))
+            raw,_=self.manifest("2.3"); release=json.dumps({"tag_name":"v2.3"}).encode()
+            with patch.object(u,"get",side_effect=[release,ref,raw]): self.assertIsNone(u.check(root))
+
+class PreviewUpdates(unittest.TestCase):
+    def test_select_latest_preview(self):
+        def release(n, pre=True):
+            tag=f"go-preview-{n}"; name=f"{u.PREVIEW_DIR}-preview{n}-windows-x64.zip"
+            base=f"https://github.com/{u.REPO}/releases/download/{tag}/"
+            return {"tag_name":tag,"prerelease":pre,"draft":False,"assets":[{"name":name,"browser_download_url":base+name,"size":123},{"name":name+".sha256","browser_download_url":base+name+".sha256","size":100}]}
+        with patch.object(u,"get",return_value=json.dumps([release(1),release(2),release(3,False)]).encode()):
+            result=u.check(channel="beta")
+        self.assertEqual(result[2],"go-preview-2")
+    def test_preview_install_separate(self):
+        with tempfile.TemporaryDirectory() as d:
+            base=__import__('pathlib').Path(d); root=base/"root"; root.mkdir(); work=base/"work"; work.mkdir();stage=work/"stage";stage.mkdir()
+            (root/"app.py").write_text("stable");(root/"settings.json").write_text('{"theme":"dark","token":"private"}')
+            z=base/"preview.zip"
+            with zipfile.ZipFile(z,"w") as a: a.writestr(u.PREVIEW_DIR+"/"+u.PREVIEW,b"MZ"+b"x"*2048)
+            u.unpack_preview(z,stage); (work/"beta.json").write_text('{"tag":"go-preview-1"}')
+            exe=u.install_preview(root,work)
+            self.assertEqual(exe.parent.parent.name,"beta"); self.assertEqual((root/"app.py").read_text(),"stable")
+            self.assertNotIn("token",json.loads((exe.parent/"settings-go.json").read_text()))
+            self.assertEqual(u.install_preview(root,work),exe)
+    def test_preview_traversal(self):
+        with tempfile.TemporaryDirectory() as d:
+            base=__import__('pathlib').Path(d); z=base/"preview.zip"; stage=base/"stage";stage.mkdir()
+            with zipfile.ZipFile(z,"w") as a: a.writestr(u.PREVIEW_DIR+"/assets/../../evil",b"bad")
+            with self.assertRaises(ValueError):u.unpack_preview(z,stage)
 if __name__=="__main__": unittest.main()
